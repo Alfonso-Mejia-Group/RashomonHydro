@@ -386,9 +386,24 @@
 
   /* Rows whose trace is currently drawn above. The left rule is the carrier --
      a background tint alone fights with .top1, which a plotted row often is. */
-  tbody tr.plotted td { background: var(--surface-sunk); }
-  tbody tr.plotted td:first-child { box-shadow: inset 3px 0 0 var(--ink-2); }
-  tbody tr.plotted:hover td { background: var(--surface-sunk); }
+  /* The tint has to survive sitting next to .top1, which a plotted row often
+     also is, and has to be legible at a glance from the plot above. The
+     earlier --surface-sunk was within a few percent of the page background. */
+  /* Distinct from --pick-soft, which means "recommended". A row can be both,
+     and the two facts are unrelated: one is the framework's choice, the other
+     is what the reader happens to be looking at. */
+  tbody tr.plotted td { background: var(--accent-soft); }
+  tbody tr.plotted:hover td { background: var(--accent-soft); }
+  tbody tr.plotted td:first-child { font-weight: 600; }
+  tbody tr.plotted td { border-top: 1px solid var(--accent); border-bottom: 1px solid var(--accent); }
+
+  /* The trace's own colour, carried into the row. `.swatch` alone collapses
+     here -- it sets width/height on an inline span, which only takes effect
+     inside the flex container a chip provides. */
+  .row-swatch {
+    display: inline-block; width: 9px; height: 9px; border-radius: 50%;
+    margin-right: 6px; vertical-align: baseline;
+  }
 
   /* A reference forecast that fits nothing, named as such wherever it appears.
      It ranks like any other candidate, so the label has to carry the fact. */
