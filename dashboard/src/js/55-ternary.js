@@ -64,23 +64,60 @@
         + "overall score."
     });
 
-    // Iso-proportion grid. A line of constant share in one category runs
-    // parallel to the opposite edge.
+    // A line of constant share in one category runs parallel to the opposite
+    // edge, between these two endpoints.
+    function isoLine(ax, f) {
+      const other = B.AXES.filter(a => a !== ax);
+      const a = {}, b = {};
+      a[ax] = f; a[other[0]] = 1 - f; a[other[1]] = 0;
+      b[ax] = f; b[other[0]] = 0;     b[other[1]] = 1 - f;
+      return [xy(a), xy(b)];
+    }
+
+    // Each axis is read off a DIFFERENT edge, so its ticks get that edge to
+    // themselves. The pairing below is what keeps three families of labels from
+    // landing on top of each other: accuracy reads up the left edge,
+    // maintainability along the bottom, interpretability up the right.
+    // Normalised weights, needed by the grid below as well as by the marker.
+    const wTotal0 = B.AXES.reduce((a, ax) => a + aw[ax], 0) || 1;
+    const wShare = ax => aw[ax] / wTotal0;
+
+    const ZERO_AXIS = {
+      accuracy: "interpretability",
+      maintainability: "accuracy",
+      interpretability: "maintainability"
+    };
+    const centroid = [ox + side / 2, oy + h * 2 / 3];
+
+    /** The point on `ax`'s own edge at share `f`, pushed `pad` px outward. */
+    function tickAt(ax, f, pad) {
+      const other = B.AXES.filter(a => a !== ax);
+      const pt = {};
+      pt[ax] = f;
+      pt[ZERO_AXIS[ax]] = 0;
+      pt[other.find(a => a !== ZERO_AXIS[ax])] = 1 - f;
+      const [x, y] = xy(pt);
+      const dx = x - centroid[0], dy = y - centroid[1];
+      const n = Math.hypot(dx, dy) || 1;
+      return [x + (dx / n) * pad, y + (dy / n) * pad,
+              dx > 12 ? "start" : dx < -12 ? "end" : "middle"];
+    }
+
+    // Iso-proportion grid, every 0.2, with ticks on all three axes.
     for (let k = 1; k <= 4; k++) {
       const f = k / 5;
-      B.AXES.forEach((ax, idx) => {
-        const other = B.AXES.filter(a => a !== ax);
-        const a = {}, b = {};
-        a[ax] = f; a[other[0]] = 1 - f; a[other[1]] = 0;
-        b[ax] = f; b[other[0]] = 0;     b[other[1]] = 1 - f;
-        const p1 = xy(a), p2 = xy(b);
+      B.AXES.forEach(ax => {
+        const [p1, p2] = isoLine(ax, f);
         svg.appendChild(el("line", {
           x1: p1[0], y1: p1[1], x2: p2[0], y2: p2[1], class: "grid-line"
         }));
-        // Tick labels on one family of lines only, or the edges get crowded.
-        if (idx === 0) {
+        // The chosen weight is printed on this same ray further out, so a tick
+        // at nearly the same share would read as a second, contradictory number
+        // ("0.6" beside "0.60"). The bold one supersedes it.
+        if (Math.abs(f - wShare(ax)) > 0.07) {
+          const [tx, ty, anchor] = tickAt(ax, f, 14);
           const t = el("text", {
-            x: p1[0] - 10, y: p1[1] + 3.5, "text-anchor": "end", class: "ax-label"
+            x: tx, y: ty + 3.5, "text-anchor": anchor, class: "ax-label"
           });
           t.textContent = f.toFixed(1);
           svg.appendChild(t);
@@ -96,13 +133,16 @@
 
     const labelAt = {
       accuracy:        [ox + side / 2, oy - 16, "middle"],
-      maintainability: [ox - 6,        oy + h + 26, "start"],
-      interpretability:[ox + side + 6, oy + h + 26, "end"]
+      // Below the bottom edge's tick row (pad 14) and its bold weight (pad 34),
+      // or the interpretability label collides with whichever of them lands
+      // near that corner.
+      maintainability: [ox - 6,        oy + h + 56, "start"],
+      interpretability:[ox + side + 6, oy + h + 56, "end"]
     };
     B.AXES.forEach(ax => {
       const [lx, ly, anchor] = labelAt[ax];
       const t = el("text", { x: lx, y: ly, "text-anchor": anchor, class: "ax-title" });
-      t.textContent = ax.toUpperCase() + " " + Math.round(aw[ax] * 100) + "%";
+      t.textContent = ax.toUpperCase();
       svg.appendChild(t);
     });
 
@@ -129,20 +169,44 @@
     });
 
     // Where the user's own weighting sits. Not a candidate -- a reference
-    // point, so it is drawn as a cross rather than a filled marker. It says
-    // which corner the preferences lean toward; it is not a target a candidate
-    // should coincide with.
+    // point, so it is not drawn as a filled marker. It says which corner the
+    // preferences lean toward; it is not a target a candidate should coincide
+    // with.
+    //
+    // Drawn as the three iso-proportion lines that meet at it, rather than a
+    // cross. A cross marks a position; the lines show what the position IS --
+    // each one is the locus of "this much accuracy", "this much
+    // maintainability", "this much interpretability", and the weighting is
+    // simply where the three conditions hold at once. It also lets each line be
+    // followed back to its own axis, where the share is printed.
+    const wFrac = {};
+    B.AXES.forEach(ax => { wFrac[ax] = wShare(ax); });
+
+    B.AXES.forEach(ax => {
+      const [p1, p2] = isoLine(ax, wFrac[ax]);
+      svg.appendChild(el("line", {
+        x1: p1[0], y1: p1[1], x2: p2[0], y2: p2[1],
+        stroke: "var(--ink-2)", "stroke-width": "2.2", "stroke-opacity": ".85"
+      }));
+    });
+
+    // The chosen share, in bold, on the axis it belongs to -- so the number sits
+    // where it can be read against the 0.2 ticks rather than beside a corner
+    // label where it has no scale to be read against.
+    B.AXES.forEach(ax => {
+      const [tx, ty, anchor] = tickAt(ax, wFrac[ax], 34);
+      const t = el("text", {
+        x: tx, y: ty + 4, "text-anchor": anchor,
+        class: "ax-label halo", "font-weight": "700"
+      });
+      t.setAttribute("fill", "var(--ink-2)");
+      t.textContent = wFrac[ax].toFixed(2);
+      svg.appendChild(t);
+    });
+
     const [wx, wy] = xy(aw);
-    svg.appendChild(el("line", {
-      x1: wx - 7, y1: wy, x2: wx + 7, y2: wy,
-      stroke: "var(--ink-2)", "stroke-width": "1.6"
-    }));
-    svg.appendChild(el("line", {
-      x1: wx, y1: wy - 7, x2: wx, y2: wy + 7,
-      stroke: "var(--ink-2)", "stroke-width": "1.6"
-    }));
     const wl = el("text", {
-      x: wx, y: wy + 20, "text-anchor": "middle", class: "ax-label halo"
+      x: wx, y: wy - 10, "text-anchor": "middle", class: "ax-label halo"
     });
     wl.setAttribute("fill", "var(--ink-2)");
     wl.textContent = "your weighting";
