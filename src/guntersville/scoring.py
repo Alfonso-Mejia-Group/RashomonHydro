@@ -27,18 +27,44 @@ from . import metrics as gm
 
 def climatology_baseline(train: pd.DataFrame, target: str,
                          date_col: str = "date") -> callable:
-    """Hour-of-year mean from the training record.
+    """Hour-of-year mean from the training record, interpolated across gaps.
 
     The honest reference for a seasonal quantity: any model that cannot beat the
     seasonal cycle has not learned anything about the system.
+
+    An hour-of-year the training record never covered used to fall back to the
+    ANNUAL mean. For a quantity with a 17 degC seasonal range that is not a
+    neutral default -- it is the seasonal cycle deleted, and it lands hardest
+    exactly where coverage is thin. On this record the gage starts 2021-08-01
+    and is out 2022-07 to 2022-10, so July hour-of-year keys had no coverage at
+    all before the 2023-07-01 train cut and resolved to 17.46 degC against
+    observations near 29. That hit 16.7% of the selection window and 13.4% of
+    the test window, wrong by ~12 degC on those rows.
+
+    Because skill is ``1 - MSE/MSE_ref``, an inflated reference error flatters
+    every candidate measured against it -- the bug does not move the ranking so
+    much as inflate the whole scale, which is worse, because it is invisible in
+    a comparison and wrong in a citation.
+
+    Interpolating along the hour-of-year index carries the seasonal cycle
+    through a gap, which is what a climatology is for. Concatenating three
+    copies before interpolating lets a gap spanning New Year fill from both
+    sides rather than flat-filling off one end. The annual mean survives only
+    for keys outside the observed range entirely.
     """
     key = train[date_col].dt.dayofyear * 24 + train[date_col].dt.hour
     table = train.groupby(key)[target].mean()
+
+    full = table.reindex(range(1, 367 * 24))
+    filled = (pd.concat([full, full, full])
+              .interpolate(method="linear", limit_direction="both")
+              .iloc[len(full):2 * len(full)])
+    filled.index = full.index
     overall = float(train[target].mean())
 
     def predict(frame: pd.DataFrame) -> np.ndarray:
         k = frame[date_col].dt.dayofyear * 24 + frame[date_col].dt.hour
-        return k.map(table).fillna(overall).to_numpy(dtype="float64")
+        return k.map(filled).fillna(overall).to_numpy(dtype="float64")
 
     return predict
 
