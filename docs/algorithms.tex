@@ -284,6 +284,13 @@ $n_{\text{eff}} \leftarrow n\dfrac{1-|\alpha|}{1+|\alpha|}$\;
 %
 %   ref(t) = mean{ y(t') : t' in tr,  doy(t')*24 + hour(t') = doy(t)*24 + hour(t) }
 %
+% The empty case is not a detail. Where tr covers no observation at that
+% hour-of-year, ref is interpolated along the hour-of-year index and wrapped
+% at the year boundary. Resolving it to the ANNUAL mean instead -- the obvious
+% default, and what this implementation did until 2026-10-11 -- deletes the
+% seasonal cycle exactly where coverage is thinnest. On this record it inflated
+% MSE_ref elevenfold and every skill score with it; PORTING_NOTES section 27.
+%
 \begin{table}[htbp]
 \centering
 \caption{The ten metrics. $\dagger$ marks the two that are assigned per
@@ -323,6 +330,20 @@ Interp.
    output under a pinned seed \\
 \bottomrule
 \end{tabular}
+
+\vspace{0.6em}
+\begin{minipage}{\linewidth}
+\footnotesize
+$r$ is an hour-of-year climatology fitted on the training partition alone:
+$r(t) = \overline{\{\,y(t') : t' \in \mathit{tr},\; \delta(t') = \delta(t)\,\}}$
+with $\delta(t) = 24\,\mathrm{doy}(t) + \mathrm{hour}(t)$.
+Where the training partition covers no observation at $\delta(t)$, $r$ is
+interpolated along $\delta$ and wrapped at the year boundary, so a gap is
+bridged by the seasonal cycle either side of it. Substituting the annual mean
+in that case removes the seasonal cycle precisely where coverage is sparsest,
+and because every score above is a ratio against $\mathrm{MSE}(r,y)$ it
+inflates the whole scale rather than reordering it.
+\end{minipage}
 \end{table}
 
 % =====================================================================
