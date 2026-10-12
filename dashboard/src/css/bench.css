@@ -383,6 +383,26 @@
   tbody tr.top1 td:first-child { font-weight: 600; }
   tbody tr:hover td { background: var(--surface-sunk); }
   tbody tr.top1:hover td { background: var(--pick-soft); }
+
+  /* Rows whose trace is currently drawn above. The left rule is the carrier --
+     a background tint alone fights with .top1, which a plotted row often is. */
+  tbody tr.plotted td { background: var(--surface-sunk); }
+  tbody tr.plotted td:first-child { box-shadow: inset 3px 0 0 var(--ink-2); }
+  tbody tr.plotted:hover td { background: var(--surface-sunk); }
+
+  /* A reference forecast that fits nothing, named as such wherever it appears.
+     It ranks like any other candidate, so the label has to carry the fact. */
+  .tag-base {
+    display: inline-block; margin-left: 6px; padding: 0 5px;
+    border: 1px solid var(--ink-3); border-radius: 3px;
+    font-family: var(--mono); font-size: 10px; line-height: 15px;
+    color: var(--ink-2); text-transform: lowercase; white-space: nowrap;
+  }
+  tbody tr.baseline-row td:first-child { font-style: italic; }
+
+  /* The non-family part of a candidate label: present for identification,
+     but it should not compete with the family name for attention. */
+  .lbl-rest { color: var(--ink-3); font-family: var(--mono); font-size: 11px; }
   .cellbar { display: inline-block; height: 3px; background: var(--accent); vertical-align: middle; margin-right: 5px; border-radius: 2px; }
   td.dim { color: var(--ink-3); }
 
