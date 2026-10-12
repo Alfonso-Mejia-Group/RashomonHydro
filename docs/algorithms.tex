@@ -1,0 +1,358 @@
+% =====================================================================
+%  Algorithms for: A machine learning approach for hourly water
+%  temperature prediction in high-stakes, data-limited applications
+%
+%  Preamble requirements:
+%    \usepackage[ruled,vlined,linesnumbered]{algorithm2e}
+%    \usepackage{amsmath,amssymb,booktabs}
+%
+%  The framework runs in four stages, one algorithm each:
+%
+%    1. Prepare      partition the record so that nothing can leak
+%    2. Generate     build the candidate ensemble
+%    3. Recommend    rank against the stated goals, confirm once
+%    4. Qualify      Rashomon set, and whether differences are real
+%
+%  Algorithm 0 restates the original R search for comparison; it is not
+%  part of the framework.
+% =====================================================================
+
+% ---------------------------------------------------------------------
+% Notation
+% ---------------------------------------------------------------------
+% D              merged record, hourly
+% y              target (water temperature, TW)
+% X              predictors
+% u              model use, {sim, fcst}
+% o              output type, {det, prob}
+% (m, a)         moving-average width and alignment
+% g              embargo, hours
+% tr, se, te     train / select / test partitions
+% F              a feature subset
+% M, eta         model class and its hyperparameters
+% R              candidate ensemble
+% omega, mu      category weights, metric weights
+% s              metric vector
+% ---------------------------------------------------------------------
+
+\SetKwInOut{Input}{Input}
+\SetKwInOut{Output}{Output}
+\SetKwFunction{JoinSrc}{join}
+\SetKwFunction{Span}{span}
+\SetKwFunction{Observed}{observed}
+\SetKwFunction{Complete}{completeInputs}
+\SetKwFunction{Fit}{fit}
+\SetKwFunction{Skill}{skill}
+\SetKwFunction{Metrics}{metrics}
+\SetKwFunction{Feasible}{feasible}
+\SetKwFunction{Capable}{capable}
+\SetKwFunction{Supported}{supported}
+\SetKwFunction{MaxDissim}{maxDissim}
+\SetKwFunction{Edf}{edf}
+\SetKwFunction{Acf}{acf}
+
+% =====================================================================
+\begin{algorithm}[htbp]
+\caption{Preparation. Every subsequent stage depends on these partitions
+being disjoint in information, not merely in index: the transformation
+window, the interpolation and the join each provide a route by which one
+partition can see another.}
+\label{alg:prepare}
+\Input{sources $\{\text{reservoir},\text{met},\text{depth},\,y\}$;
+       use $u$; window $m$, alignment $a$;\newline
+       boundaries $\tau_{\text{sel}} < \tau_{\text{te}} < \tau_{\text{end}}$;
+       interpolation limit $g_{\max}$; coverage floor $\phi$}
+\Output{partitions $(\textit{tr},\textit{se},\textit{te})$ and the
+        predictable frame $Z$}
+\BlankLine
+
+\tcp{\textbf{1. Join} --- the target is joined LEFT, not inner}
+$D \leftarrow \JoinSrc(\text{reservoir},\text{met},\text{depth})$
+   \tcp*{inner: a predictor must exist}
+$D \leftarrow D \bowtie_{\text{left}} y$;\quad
+$D \leftarrow D \cap \Span(y)$\;
+\tcp*[l]{An inner join here deletes every hour the gage was down. Those
+hours have complete predictors, so they can be predicted --- they simply
+cannot be scored.}
+\BlankLine
+
+\tcp{\textbf{2. Transform} --- over a fixed DURATION, not a fixed row count}
+\ForEach{transformable input $c$}{
+  $Z[c_{\text{ma}}](t) \leftarrow
+     \dfrac{\sum_{t' \in W(t)} c(t')}{|W(t)|}$,\quad
+  $W(t) = \{\,t' : t' \in I_a(t,m)\,\}$\;
+  \lIf{$|W(t)| < \phi\, m$}{$Z[c_{\text{ma}}](t) \leftarrow \textsc{na}$}
+}
+where\quad
+$I_{\text{right}} = [t-(m{-}1),\, t]$,\quad
+$I_{\text{centre}} = [t-\lfloor\tfrac{m-1}{2}\rfloor,\
+                      t+\lfloor\tfrac{m}{2}\rfloor]$\;
+\tcp*[l]{Rolling over array positions instead makes a window span the gaps
+it crosses: on this record a nominal $336$\,h window reaches $4147$\,h.}
+\BlankLine
+
+\tcp{\textbf{3. Restrict} --- drop on predictors only}
+$Z \leftarrow \{\,t \in D : \Complete(X(t))\,\}$;\quad
+$S \leftarrow \{\,t \in Z : \Observed(y(t))\,\}$\;
+\BlankLine
+
+\tcp{\textbf{4. Embargo and partition} --- trailing edges only}
+$g \leftarrow \big\lfloor \tfrac{m}{2} \big\rfloor \cdot
+   \mathbf{1}[a = \text{centre}] \;+\; g_{\max}$\;
+$\textit{tr} \leftarrow \{t \in S: t < \tau_{\text{sel}}-g\}$;\quad
+$\textit{se} \leftarrow \{t \in S: \tau_{\text{sel}} \le t < \tau_{\text{te}}-g\}$;\quad
+$\textit{te} \leftarrow \{t \in S: \tau_{\text{te}} \le t < \tau_{\text{end}}\}$\;
+\tcp*[l]{Only the trailing edge needs trimming: a row near the START of a
+partition looks backwards, which is past data and available at deployment.
+A row near its END looks forward into the next partition.}
+\BlankLine
+\Return $(\textit{tr},\textit{se},\textit{te},\,Z)$\;
+\end{algorithm}
+
+% =====================================================================
+\begin{algorithm}[htbp]
+\caption{Generation. Produces an ensemble rather than an optimum, so the
+trade-offs survive to the point where preferences are applied. Each
+candidate is scored twice against one fit: on \textit{se}, which the
+ranking uses, and on \textit{te}, which nothing reads until
+Algorithm~\ref{alg:recommend} has finished.}
+\label{alg:generate}
+\Input{partitions from Algorithm~\ref{alg:prepare}; repository
+       $\mathcal{M}$; availability inventory $\mathcal{A}$;\newline
+       transformations $\Theta$; feature subsets $\mathcal{F}$;
+       use $u$; output type $o$}
+\Output{candidate ensemble $\mathcal{R}$; ceiling record $\Gamma$}
+\BlankLine
+$\mathcal{R} \leftarrow \varnothing$\;
+\ForEach{$\theta = (m,a) \in \Theta$ \textnormal{with}
+         $a = \text{right}$ \textnormal{if} $u = \textsc{fcst}$}{
+  $(\textit{tr},\textit{se},\textit{te},Z) \leftarrow
+     \textsc{prepare}(\theta)$ \tcp*{Algorithm~\ref{alg:prepare}}
+  \ForEach{$F \in \mathcal{F}$}{
+    \lIf{$\neg\,\Feasible(F, u, \mathcal{A})$}{\textbf{continue}}
+    \BlankLine
+
+    \tcp{\textbf{Ceiling} --- on \textit{se}: it prunes classes, so on
+        \textit{te} the test set would choose what is considered}
+    $\ell_{\text{flex}} \leftarrow \Skill(\text{flexible};\, F,
+       \textit{tr} \!\to\! \textit{se})$\;
+    $\ell_{\text{simp}} \leftarrow \min_{\lambda}
+       \Skill(\text{regularised linear}_\lambda;\, F,
+       \textit{tr} \!\to\! \textit{se})$,
+       $\lambda$ on a temporal split \emph{within} \textit{tr}\;
+    $\gamma_F \leftarrow
+       (\ell_{\text{simp}} - \ell_{\text{flex}})/\ell_{\text{flex}}$;\quad
+    $\Gamma[F,\theta] \leftarrow \gamma_F$\;
+    \BlankLine
+
+    \tcp{\textbf{Shortlist} --- filter, prune on evidence, diversify}
+    $\mathcal{M}_F \leftarrow \{M \in \mathcal{M} :
+        \Capable(M,o) \wedge \Supported(M,|F|,|\textit{tr}|)\}$\;
+    \lIf{$\gamma_F \le \varepsilon_\gamma$}{
+       $\mathcal{M}_F \leftarrow \{M : \textsc{complexity}(M) \le c^{\ast}\}$}
+    $\mathcal{M}_F \leftarrow \MaxDissim(\mathcal{M}_F, k)$ over the tag
+       matrix, seeded with $\arg\min \textsc{complexity}$\;
+    \BlankLine
+
+    \tcp{\textbf{Fit once, score twice}}
+    \ForEach{$M \in \mathcal{M}_F$, $\eta \in \mathcal{H}_M$}{
+      $f \leftarrow \Fit(M_\eta, \textit{tr})$;\quad
+      $d \leftarrow \Edf(f, \textit{tr})$\;
+      $\mathbf{s}^{\textit{se}} \leftarrow \Metrics(f,\textit{tr},\textit{se})$;\quad
+      $\mathbf{s}^{\textit{te}} \leftarrow \Metrics(f,\textit{tr},\textit{te})$\;
+      $\mathcal{R} \leftarrow \mathcal{R} \cup
+         \{(\theta,F,M,\eta,d,\mathbf{s}^{\textit{se}},\mathbf{s}^{\textit{te}})\}$\;
+    }
+  }
+}
+\Return $(\mathcal{R}, \Gamma)$\;
+\end{algorithm}
+
+% =====================================================================
+\begin{algorithm}[htbp]
+\caption{Recommendation. The user states what the model is for and what
+matters; no hard constraints are accepted, so the specification cannot be
+made infeasible and every candidate stays comparable. The test partition
+is read once, at the end, and only to report.}
+\label{alg:recommend}
+\Input{$\mathcal{R}$ from Algorithm~\ref{alg:generate}; use $u$; output
+       type $o$;\newline
+       category weights $\omega$, metric weights $\mu$ (uniform unless
+       stated)}
+\Output{ranking $\pi$; recommendation with its held-out confirmation and
+        optimism $\beta$}
+\BlankLine
+
+\tcp{\textbf{1. Eligibility} --- the output type is the only exclusion}
+$E \leftarrow \{i \in \mathcal{R} : o = \textsc{det}
+   \ \vee\ \textsc{isProb}(i)\}$;\quad
+\lIf{$E = \varnothing$}{$E \leftarrow \mathcal{R}$}
+\BlankLine
+
+\tcp{\textbf{2. Normalise} --- skill scores keep their native scale,
+     because $0.8$ then means the same thing in any pool}
+\ForEach{metric $j$}{
+  \uIf{$j$ is a skill score}{
+    $\tilde{s}_{ij} \leftarrow \mathrm{clip}(s_{ij},0,1)$}
+  \Else{
+    $\tilde{s}_{ij} \leftarrow
+      \dfrac{s_{ij}-\min_{E} s_{\cdot j}}{\max_{E} s_{\cdot j}-\min_{E} s_{\cdot j}}$,
+      inverted if lower is better \tcp*{range from $E$, applied to all of
+      $\mathcal{R}$, so an excluded candidate keeps its true standing}}
+  \lIf{$s_{ij}$ undefined}{$\tilde{s}_{ij} \leftarrow \tfrac12$
+     \tcp*{neutral, not dropped}}
+}
+\BlankLine
+
+\tcp{\textbf{3. Aggregate} --- metrics within a category, categories overall}
+\ForEach{$i \in \mathcal{R}$}{
+  \ForEach{$c \in \{\text{acc},\text{mnt},\text{int}\}$}{
+    $A_{ic} \leftarrow
+      \dfrac{\sum_{j \in c}\mu_j\,\tilde{s}_{ij}}{\sum_{j \in c}\mu_j}$\;
+  }
+  $\Omega_i \leftarrow
+     \dfrac{\sum_c \omega_c A_{ic}}{\sum_c \omega_c}$;\quad
+  \lIf{$i \notin E$}{$\Omega_i \leftarrow \textsc{na}$}
+}
+\BlankLine
+
+\tcp{\textbf{4. Rank} --- stably: exact ties occur, and an unstable sort
+     decides them arbitrarily}
+$\pi \leftarrow \operatorname*{arg\,sort}^{\text{stable}}_{\Omega}
+   \mathcal{R}$ descending, \textsc{na} last\;
+\BlankLine
+
+\tcp{\textbf{5. Confirm} --- the first and only use of \textit{te}}
+$\beta \leftarrow s^{\textit{se}}_{\text{lvl}}(\pi_1)
+   - s^{\textit{te}}_{\text{lvl}}(\pi_1)$
+   \tcp*{optimism that ranking on \textit{te} would have hidden}
+\Return $\pi$, and
+   $\big(\mathbf{s}^{\textit{te}}(\pi_1),\,\beta\big)$\;
+\end{algorithm}
+
+% =====================================================================
+\begin{algorithm}[htbp]
+\caption{Qualification. Two questions the ranking cannot answer on its
+own: which models are \emph{admissible}, and whether the differences
+between them are larger than the noise.}
+\label{alg:qualify}
+\Input{$\mathcal{R}$ with losses $\mathcal{L}$; acceptance criterion
+       $\tau$; residuals $e_i$ of candidates $i$; reference $r$}
+\Output{Rashomon set $R$, ratio $\rho$, simplest admitted model;
+        interval and pairwise verdicts}
+\BlankLine
+
+\tcp{\textbf{A. Rashomon set} --- anchored to the requirement, not to a
+     statistical convention}
+$\hat{\ell} \leftarrow \min_i \mathcal{L}_i$;\quad
+$\epsilon \leftarrow \tau - \hat{\ell}$\;
+$R \leftarrow \{i : \mathcal{L}_i \le \tau\}$\;
+\If{$R = \varnothing$}{
+  report $\hat{\ell}$ and the shortfall $\hat{\ell}-\tau$;\quad
+  $R \leftarrow \{i : \mathcal{L}_i \le (1+\delta)\hat{\ell}\}$
+     \tcp*{relative fallback, reported as such}
+}
+$\rho \leftarrow |R|/|\mathcal{R}|$;\quad
+$i^{\ast} \leftarrow \arg\min_{i \in R} \Edf(i)$\;
+\BlankLine
+
+\tcp{\textbf{B. Moving-block bootstrap} --- the residuals are not
+     independent, so resampling rows would understate the interval
+     by roughly $\sqrt{n/n_{\text{eff}}}$}
+$\alpha \leftarrow \Acf(e_i, 1)$;\quad
+$\ell_{\text{blk}} \leftarrow
+   \mathrm{clip}\!\left(3\,(-\!\log|\alpha|)^{-1},\,10,\,n/8\right)$;\quad
+$n_{\text{eff}} \leftarrow n\dfrac{1-|\alpha|}{1+|\alpha|}$\;
+\For{$b \leftarrow 1$ \KwTo $B$}{
+  draw $\lceil n/\ell_{\text{blk}}\rceil$ start points uniformly;
+  concatenate the blocks to length $n$\;
+  $\textsc{rmse}^{(b)} \leftarrow \sqrt{\overline{e_i^2}}$ on that resample;\quad
+  $\Delta^{(b)} \leftarrow \overline{e_i^2 - e_r^2}$ on the same blocks
+     \tcp*{paired: the shared signal cancels}
+}
+\Return $(R,\rho,i^{\ast})$, the $[\,2.5,97.5\,]$ percentiles of
+   $\textsc{rmse}^{(b)}$, and $i$ distinguishable from $r$
+   iff $0 \notin [\,\Delta_{2.5},\Delta_{97.5}\,]$\;
+\end{algorithm}
+
+% =====================================================================
+%  The metrics referenced as \Metrics above.
+% =====================================================================
+%
+% Every skill score is  1 - MSE_model / MSE_ref , clipped below at 0,
+% against an hour-of-year climatology built from tr alone:
+%
+%   ref(t) = mean{ y(t') : t' in tr,  doy(t')*24 + hour(t') = doy(t)*24 + hour(t) }
+%
+\begin{table}[htbp]
+\centering
+\caption{The ten metrics. $\dagger$ marks the two that are assigned per
+model family rather than measured.}
+\label{tab:metrics}
+\small
+\begin{tabular}{@{}llp{0.52\linewidth}@{}}
+\toprule
+Category & Metric & Definition \\
+\midrule
+Accuracy
+ & $s_{\text{lvl}}$  & $1 - \mathrm{MSE}(\hat{y},y)/\mathrm{MSE}(r,y)$ \\
+ & $s_{\text{tail}}$ & the same, over $\{t : y(t) \ge Q_{0.9}(y)\}$ \\
+ & $s_{\text{shp}}$  & $1 - E_{\hat{y}}/E_{r}$ with
+   $E_{s} = \overline{|\arg\max s - \arg\max y|}/w
+          + \overline{|\max s - \max y|}/\sigma_y$
+   over rolling windows of $w = 168$\,h \\
+ & $s_{\text{crps}}$ & $1 - \mathrm{CRPS}(\mu,\sigma,y)/\mathrm{CRPS}(r,\sigma_r,y)$,
+   Gaussian; probabilistic models only \\
+\midrule
+Maintain.
+ & $s_{\text{drift}}$ & $\mathrm{skill}(\text{last month})/\mathrm{skill}(\text{first month})$,
+   one fit on \textit{tr} \\
+ & $s_{\text{loss}}$  & $\min_j \mathrm{skill}(\text{without }x_j)/\mathrm{skill}(\text{all})$;
+   marginalised where the model admits it, mean-substituted otherwise \\
+ & $s_{\text{dep}}$   & count of distinct physical sensors; lower is better,
+   and the only metric normalised against the pool \\
+\midrule
+Interp.
+ & $s_{\text{attr}}$ & $1 - (k_{90}-1)/(p-1)$, where $k_{90}$ is the number
+   of inputs carrying $90\%$ of $\sum_j|\phi_j|$ and
+   $\phi_j(x) = w_j\,(x_j - \mathbb{E}[x_j])$ exactly for linear models \\
+ & $s_{\text{str}}^{\dagger}$ & $0.6\,\pi_M + 0.4\,
+   \mathrm{clip}(1 - d/(p+1),0,1)$, $\pi_M$ the share of parameters
+   carrying physical meaning \\
+ & $s_{\text{rep}}^{\dagger}$ & share of refits reproducing bit-identical
+   output under a pinned seed \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% =====================================================================
+%  Optional: the original R search, restated for comparison. Not part of
+%  the framework -- it selects by minimum test error, which is the
+%  practice Algorithm 3 is designed to replace.
+% =====================================================================
+\begin{algorithm}[htbp]
+\caption{The search this framework replaces: a dependent sweep over
+transformation and resampling hyperparameters, selecting by minimum test
+error. Reproduced here because the comparison is the point --- it has no
+selection partition, so its reported error is a minimum over the surface
+it was chosen on.}
+\label{alg:legacy}
+\Input{data $\mathcal{D}$; target $y$; transformable inputs
+       $V = \{T_a, T_d, R_w\}$}
+\Output{best $(u,v,w,x)$ by test MSE}
+\BlankLine
+\ForEach{direction $u \in \{\text{backward},\text{forward}\}$}{
+ \ForEach{window type $v \in \{\text{fixed},\text{moving}\}$}{
+  \ForEach{horizon $w \in \{3,6,9,12,24,36,48,360,720\}$}{
+   \ForEach{average $x \in \{24,48,\dots,336\}$}{
+     $(\textit{train},\textit{test}) \leftarrow
+        \textsc{split}(\textsc{ma}(\mathcal{D},V,x))$\;
+     $\textit{ctrl} \leftarrow \textsc{trainControl}(\text{timeslice},
+        \textit{initialWindow}{=}360, \textit{horizon}{=}w,
+        \textit{fixedWindow}{=}v)$\;
+     $f \leftarrow \textsc{train}(y \sim \cdot,\ \textit{train},\
+        \text{method}{=}u,\ \textit{ctrl})$\;
+     record $\mathrm{MSE}(\textsc{predict}(f,\textit{test}), y)$\;
+   }}}}
+\Return the $(u,v,w,x)$ minimising the recorded MSE\;
+\end{algorithm}
