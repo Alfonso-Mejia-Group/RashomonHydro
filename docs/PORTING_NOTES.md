@@ -1319,6 +1319,13 @@ unqualified third decimal place.
 
 ## 19. Missing inputs at inference, and a miscalibrated predictive interval (2026-09-23)
 
+> **Amended by section 30.** The miscalibration recorded here was measured
+> against the LATENT posterior. Against observations the comparable quantity is
+> the predictive posterior, which carries the observation noise as well; on the
+> forecast panel that distinction moved measured coverage from 0.4% to 98%. The
+> simulation panel still draws the latent band deliberately, for a different
+> purpose, and keeps its own convention.
+
 ### 19.1 GPR really can run without an input it was trained on
 
 Prompted by the question directly. It is true, and on this data the margin is
@@ -1691,6 +1698,13 @@ this took two minutes and should have been the first move, not the last.
 
 ## 23. Teacher forcing, and what it does not do (2026-10-01)
 
+> **Superseded in part by section 24.** The code described below was correct in
+> design and broken in implementation: the lag it trains on was not a lag at all
+> but a copy of the target, so the exposure-bias reasoning here, while sound,
+> was not what produced the flat forecasts first blamed on it. The synthetic
+> results in 23.4 stand only because synthetic frames carry one row per valid
+> time. Read 24 before relying on anything here.
+
 Requested: add teacher forcing alongside the autoregressive architecture,
 feeding observed values so errors stop propagating.
 
@@ -1775,3 +1789,410 @@ anchored and recursive models exactly the structure they assume; on the real
 record the ordering may be entirely different. What these establish is that all
 nine architectures fit, predict and score through one interface, and that the
 accumulation diagnostic works.
+
+---
+
+## 24. The autoregressive lag was target leakage (2026-10-02)
+
+The recursive family drew a horizontal line. Every architecture in it predicted
+a water temperature that varied by 0.026 degC over sixteen days, and scored
+within 0.01 degC of a persistence baseline that fits nothing at all.
+
+The first explanation was exposure bias -- the documented failure mode of
+teacher forcing, and the reason `AutoregressiveSampled` exists. That was wrong.
+
+### 24.1 A lead-resolved frame is a panel, not a series
+
+`Autoregressive.fit` built its lag the obvious way:
+
+    work = frame.sort_values("valid_time")
+    work["_prev"] = work[target].shift(1)
+
+On a frame indexed by valid time that is a lag. On a lead-resolved frame it is
+not. The frame holds roughly **63 rows per valid_time** -- one for every analysis
+cycle that forecasts that instant -- so sorting by valid time groups those 63
+rows together and `shift(1)` steps between them rather than between instants:
+
+    _prev drawn from the SAME valid_time (different origin):  98.4%
+    _prev is the true 3-hour lag                           :   1.6%
+    corr(_prev, target)                                    :  1.0000
+
+Because the target is the gage observation, identical across all 63 rows, the
+"lag" was a copy of the answer.
+
+### 24.2 What the model learned
+
+    fitted TW[t+1] = 0.99987 x TW[t]
+    forcing coefficients                [-3.0e-05, 1.1e-04, 0.0]
+
+An identity, with the air temperature, dewpoint and radiation weighted at
+roughly 1e-5. Rolled forward on its own output that recursion is a **fixed
+point**: it emits the anchor and never moves. The flat line was not a model
+failing to track the data, it was a model succeeding at copying its input.
+
+It also trained on 206,045 rows of which only 3,887 were distinct instants -- a
+53x duplication that inflates every effective-sample-size estimate.
+
+### 24.3 The fix
+
+The only axis along which the frame IS a time series is within one
+`analysis_time`, ordered by `lead_hour`. `lagged_within_origin` groups by origin,
+steps along lead, and verifies the realised gap equals the intended step before
+keeping a row; `roll_within_origin` rolls the recursion the same way. Training
+and inference now see the same input distribution, because prediction already
+ran per origin.
+
+    quantity                     before      after
+    lag is exactly 3 h             1.6%      98.8%
+    corr(_prev, target)          1.0000     0.9998
+    _prev coefficient           0.99987    0.99386
+    forcing weight, sum|coef|   0.00014   0.004933   (35x)
+    prediction sd                 0.026      1.329
+    RMSE vs persistence 3.340     ~3.1       1.091
+
+Both classes gained a `step_hours` argument. Pangu-Weather's Hierarchical
+Temporal Aggregation is the argument for using it: 384 hours at the native
+3-hourly step is 128 recursive steps, and even a well-fitted coefficient of
+0.994 decays the anchor to 0.60 over that many. A 24-hour step needs 16.
+
+### 24.4 Why it survived earlier review
+
+The synthetic frames in section 23 carry one row per valid time, so the lag was
+correct there and every architecture behaved. The defect only appears on a real
+lead-resolved frame, which did not exist when the family was written.
+
+---
+
+## 25. Defensibility audit: the anchor, a duplicate column, and a missing baseline (2026-10-02)
+
+A pass over the comparison set asking of each architecture whether it is
+represented in the literature. All eight map cleanly -- classical MOS fits a
+separate regression per projection (Glahn and Lowry 1972), which is the
+`per-lead-band` family and the Direct strategy of Ben Taieb and Hyndman;
+`autoregressive` is the Recursive strategy; scheduled sampling is Bengio et al.
+2015 and the non-differentiable analogue of GraphCast's rollout fine-tuning.
+Nothing needed dropping. Three things were indefensible **as built**.
+
+### 25.1 The anchor read three hours into the future
+
+`Anchored._add` took the anchor from the row with the minimum `lead_hour`,
+intending "the observation at issue time". But `RW` is a deaccumulated flux and
+is therefore undefined at lead 0:
+
+    RW non-null at lead 0:   0.0%
+    RW non-null at lead 3:  98.9%
+
+So the forcing `dropna` removed every lead-0 row, the minimum surviving lead
+became 3, and the anchor was the observation **three hours after the forecast was
+issued** -- not available at issue time, and so not a forecast.
+
+The magnitude is small and the consequence is not. Median absolute 3-hour
+movement in TW is 0.056 degC, p95 0.278 degC -- the same order as the lead-3
+error being measured, which is exactly where it flatters most. The cleanest
+evidence is the baseline: persistence scored a lead-3 error of **0.000** before
+the fix and **0.145** after. A perfect score was the leak.
+
+The anchor is now attached as `anchor_obs` when the frame is built, resolved
+against the whole observation record. It has to happen there: downstream the
+frame is sliced to one origin, whose rows span t0+3h to t0+384h and therefore do
+not contain t0 itself.
+
+### 25.2 Two architectures were one architecture
+
+`Anchored` added `_lead`; `LeadAsFeature` added `lead^1`. The same column twice,
+collinear, with a penalised fit splitting one coefficient between the
+duplicates. `single+anchor` and `lead-as-feature+anchor` differed by nothing but
+a quadratic term, which is why they scored within 0.001 of each other and did
+not read as two distinct designs. `Anchored` now omits `_lead` when the inner
+model already supplies it.
+
+### 25.3 Raw persistence is too weak a reference
+
+TW correlates 0.901 with its own value 384 hours earlier, so holding the anomaly
+at full amplitude for sixteen days is a low bar. Damped persistence -- the
+anomaly decayed toward climatology by the observed lead-wise autocorrelation --
+is the standard subseasonal reference and is now a second baseline. A model that
+cannot beat it has not demonstrated it learned anything the autocorrelation does
+not give for free.
+
+---
+
+## 26. gfs.load() ignored its timezone, and daylight saving hid it (2026-10-10)
+
+With the GFS archive rebuilt to 4,423 cycles, the bench's own selection window
+appeared to contain a four-month hole: no scorable origins between 2023-07-01
+and 2023-11-05. Neither source explained it. The gage reported 700+ observations
+a month throughout; GFS held 118 to 124 cycles a month at 99-100% completeness.
+
+The boundary gave it away. **2023-11-05 is the end of US daylight saving time.**
+
+### 26.1 The mechanism
+
+    cache dtype                 datetime64[ns, America/Chicago]
+    load(tz='UTC')              {0: 394, 1: 713, 6: 390, 7: 711, 12: 393, ...}
+    load(tz='America/Chicago')  {0: 394, 1: 713, 6: 390, 7: 711, 12: 393, ...}
+
+Identical. `load` passed `tz` to `build` but not to the cached-read path, so it
+returned whatever timezone the cache was written in -- `cfg.TZ`, local -- however
+the caller asked. Those are Chicago hours: an 18Z run is 12:00 CST in winter but
+13:00 CDT in summer.
+
+The forecast bench selects origins with `hour % FORECAST_ISSUE_INTERVAL_HOURS
+== 0`, written for UTC cycle hours. Given local times it kept every standard-time
+cycle and discarded every daylight-time one:
+
+    frame cycles                       3,020
+    scorable origins, before           1,232
+    scorable origins, after            2,700
+
+**1,788 of 3,020 cycles -- 59% of the archive -- were being silently dropped**,
+the loss falling entirely inside daylight saving, which is why it presented as a
+contiguous seasonal hole rather than as a bug.
+
+### 26.2 Why nothing caught it
+
+Every forecast sweep before this one ran on the interim windows, 2023-02-01 to
+2023-04-13. That period sits entirely in standard time, so the filter happened
+to keep everything and the defect had no visible effect. It became reachable
+only when the windows moved into summer.
+
+### 26.3 The fix
+
+`load` now converts the time columns to the requested timezone after reading,
+and the bench's origin filter tests `o.tz_convert("UTC").hour` explicitly rather
+than trusting the frame's timezone. Cycle hours are a property of the model run;
+they should not depend on the caller.
+
+---
+
+## 27. The climatology reference deleted the seasonal cycle (2026-10-11)
+
+`DampedPersistence` -- climatology plus a decayed anomaly, fitting nothing --
+scored a selection RMSE of 7.416 against a hold-out of 0.861. A baseline cannot
+legitimately be eight times worse on one window than another, and it cannot be
+worse than the plain persistence it interpolates toward.
+
+### 27.1 The fallback was the annual mean
+
+`climatology_baseline` keys on `dayofyear * 24 + hour` and resolved any key the
+training record never covered with `.fillna(overall)` -- the **annual** mean. For
+a quantity with a 17 degC seasonal range that is not a neutral default. It is the
+seasonal cycle deleted, and it lands hardest where coverage is thinnest.
+
+The gage starts 2021-08-01 and is out 2022-07 to 2022-10. July day-of-years
+therefore had **no coverage at all** before the 2023-07-01 train cut, and the
+selection window starts in July:
+
+    annual-mean fallback                           17.46 degC
+    select 2023-07..2024-02   16.7% of rows   mean |obs - 17.46| = 11.52 degC
+    test   2024-02..2024-09   13.4% of rows   mean |obs - 17.46| = 12.41 degC
+
+In the forecast panel the prediction tracked that straight through: predictions
+spanned 17.63 to 29.17 degC against observations of 27.72 to 29.44.
+
+### 27.2 It inflated every skill score in the bench
+
+Skill is `1 - MSE/MSE_ref`. An inflated reference denominator flatters every
+candidate measured against it:
+
+    window    ref MSE OLD   ref MSE NEW   ratio
+    select          24.34          2.17   11.20x
+    test            22.46          1.99   11.28x
+
+A model at 1.0 degC^2 scored 0.959 skill. It now scores 0.540. Re-exporting the
+simulation half across 416 candidates:
+
+    metric                  before    after
+    level_skill median       0.988    0.829
+    holdout_level_skill      0.973    0.694
+    shape_skill median       0.694    0.502
+    tail_skill median        0.998    0.675
+    tail_skill max           1.000    0.952
+
+The ranking is broadly preserved, because the reference is shared. The scale was
+not. That is the worse failure: invisible inside a comparison, wrong in a
+citation.
+
+`tail_skill` is the clearest warning that was there to be read. A median of 0.998
+and a **maximum of exactly 1.000** -- perfect skill on extremes, across hundreds of
+candidates -- is not a result, it is a reference failing hardest exactly where the
+seasonal cycle is most extreme.
+
+### 27.3 The fix
+
+Reindex the hour-of-year table onto the full grid and interpolate the holes,
+which carries the seasonal cycle through a gap -- what a climatology is for.
+Three concatenated copies let a gap spanning New Year fill from both sides
+rather than flat-filling off one end. The annual mean survives only for keys
+outside the observed range entirely.
+
+Applied in both copies: `scoring.climatology_baseline` for the simulation half
+and `climatology` in `scripts/15_export_forecast_bench.py` for the forecast half.
+
+---
+
+## 28. Three smaller defects found alongside (2026-10-10 to 2026-10-11)
+
+### 28.1 Origin capping sliced the head
+
+    windows["select"] = [t for t in ok if SELECT_START <= t < TEST_START][:args.origins]
+
+With 545 available origins and a cap of 90, that collapsed a 4.5-month selection
+window into **2023-07-01 to 2023-07-23** -- its first three weeks. The scores
+described late July while carrying the label of the whole window, and the
+seasonal span the window exists to cover was discarded. Capping now strides
+across the window instead.
+
+### 28.2 The cost guard could not see the recursive path
+
+The guard projected pair cost as `unit[learner] * n_origins * n_models ** 0.75`,
+calibrated on one direct backtest per learner. The autoregressive architectures
+report `n_models = 1`, so the guard treated them as cheap -- but they run ~128
+single-row `predict` calls per origin, and the scheduled-sampling variants
+multiply that by `rounds` unrolls over the whole training window. Measured per
+learner on both paths:
+
+    learner                 direct    recursive
+    Ridge                     0.01         0.09
+    SVR-linear                3.84         0.17
+    RandomForest              0.78         3.72
+    ExtraTrees                0.35         3.38
+    MLP                       9.37         1.44
+
+ExtraTrees costs 9.7x more recursively than directly; MLP and SVR-linear run the
+other way. No single probe represents that, and the guard was using the wrong one
+for half the architectures -- an ExtraTrees scheduled-sampling pair stalled a
+sweep for ten minutes before it was killed. Both paths are now calibrated.
+
+### 28.3 Plain Autoregressive never clamped its rollout
+
+`AutoregressiveSampled` stored `bounds_` and clamped; `Autoregressive` did not,
+and the per-origin rewrite made the omission reachable. `MLP/autoregressive`
+reported a hold-out RMSE of **74,415,930 degC**. Because the bench scores every
+candidate relative to the pool, one such value compresses every honest score in
+the comparison. Clamped to the training range widened by half, it scores 1.933.
+
+---
+
+## 29. Results on the bench's own selection window (2026-10-11)
+
+First forecast numbers using the bench's real `select_start`, a full-span origin
+sample, and a climatology that does not collapse in summer.
+
+    select    90 origins   2023-07-01 -> 2023-11-13   (from 545 available)
+    holdout   90 origins   2023-11-15 -> 2024-01-17   (from 250 available)
+
+    architecture              best holdout   via      models to maintain
+    autoregressive                   0.629   Huber                     1
+    single+anchor                    0.812   Huber                     1
+    lead-as-feature+anchor           0.817   Huber                     1
+    per-lead-band-24h+anchor         0.858   GLM                      16
+    per-lead-band-6h+anchor          0.859   GLM                      64
+    per-lead-band-1h+anchor          0.871   Ridge                   384
+    autoregressive-ss0.5             1.334   Huber                     1
+    damped-persistence               1.547   --                        0
+    persistence                      1.680   --                        0
+    autoregressive-ss0               3.508   Huber                     1
+
+Every conclusion drawn on the interim windows survives the move, which is the
+strongest available evidence they were not artefacts of the February slice:
+
+- Recursive wins, 2.7x better than persistence.
+- Accuracy degrades **monotonically** with the number of fitted objects: 0.812 at
+  one model, 0.858 at 16, 0.859 at 64, 0.871 at 384. Classical per-projection
+  MOS is the most expensive design in the pool and the least accurate.
+- Linear learners take every top slot -- Huber, GLM, Ridge, GPR-linear. No tree
+  or neural model places, against a full 13-learner repository.
+- Scheduled sampling loses honestly: 1.334 and 3.508 against 0.629 for plain
+  teacher forcing.
+
+### 29.1 Hold-out scores better than selection, and why that is not generalisation
+
+The winner reports 1.472 on select and 0.629 on hold-out. Selection spans July to
+November -- summer stratification and autumn turnover -- while the hold-out is
+winter, when the reservoir is thermally stable. The two windows are not equally
+hard, so movement between them measures seasonality and must not be read as
+evidence about overfitting.
+
+### 29.2 What is still not comparable
+
+`TEST_START` here is **not** the bench's own. The real test window begins
+2024-02-01 and the GFS archive, at the time of the sweep, ended 2024-01-18, so it
+held zero cycles. The split at 2023-11-15 divides the available span instead,
+which keeps the fit-rank-holdout discipline intact but leaves the forecast and
+simulation halves measured on different periods. No cross-half claim is
+supportable until the archive reaches 2024-08-30 -- the last origin with a full
+384 hours of verifying truth before the gage drift of section 10.
+
+---
+
+## 30. Predictive envelopes on the forecast panel, and the three that cannot have one (2026-10-02)
+
+Requested: show the uncertainty envelope on the lead-time plot under
+Probabilistic. Two things had to be settled before it could be drawn honestly --
+which quantity the band represents, and which architectures are entitled to one.
+
+### 30.1 Latent posterior versus predictive posterior
+
+`predict_sd(include_noise=False)` returns the **latent** standard deviation:
+uncertainty in the mean function alone. The simulation panel draws that
+deliberately, and section 19 records its calibration measured on that basis.
+
+It is the wrong quantity to compare against observations. An observation is the
+mean function plus noise, so the comparable band has to carry the noise too.
+Drawn from the latent sd on the forecast panel:
+
+    GPR-linear/single+anchor    measured coverage of the nominal 95% band: 0.4%
+
+Switching the forecast architectures to `include_noise=True`:
+
+    GPR-linear/single+anchor             98.3%
+    GPR-linear/lead-as-feature+anchor    98.4%
+    GPR-linear/per-lead-band-24h         76.5%
+    GPR-linear/per-lead-band-6h          77.0%
+    GPR-linear/per-lead-band-1h          77.6%
+
+### 30.2 Splitting into bands makes the intervals over-confident
+
+The single-model GPR is near-calibrated at 98%. The per-lead-band versions claim
+95% and deliver about 77%. Each band model sees a fraction of the data and
+underestimates its own uncertainty accordingly.
+
+That is a second, independent argument against the 384-model design, and a
+sharper one than the accuracy ordering of section 29. A design that is slightly
+less accurate is a trade. A design whose stated intervals are wrong by eighteen
+percentage points is a defect.
+
+### 30.3 The recursive family gets no band, deliberately
+
+A GP posterior describes one prediction given a known input. The direct
+architectures make exactly that: `TW[t0+h]` from the forcing at lead h plus the
+anchor, so the posterior at lead h IS the forecast uncertainty at lead h.
+
+The recursive family predicts one step and feeds the result back, 128 times to
+reach hour 384. From the second step the input is itself uncertain, and the GP
+has no way to represent that. Its sd stays roughly constant along the horizon
+while the true uncertainty compounds -- a band of near-constant width over a
+forecast whose error grows roughly fivefold from lead 3 to lead 384.
+
+`ForecastArchitecture.predict_sd` therefore returns `None` by default, the
+direct architectures override it, and the recursive family inherits the default.
+The chip reads "no interval (recursive)" rather than drawing something that
+means other than what it appears to mean.
+
+The honest consequence: the best forecast model in the bench (`autoregressive`,
+hold-out 0.629) is the one without an interval. A real one requires propagating
+uncertainty through the recursion -- ensembling, as operational systems do, by
+perturbing the initial condition and sampling the one-step posterior at each
+step. That is 50 to 200 rollouts per origin against a rollout that is already
+the slowest operation in the bench, which is why it is recorded here rather
+than done.
+
+### 30.4 A re-export bug found while verifying it
+
+`_score_into` ended with `series.setdefault(str(idx), {}).setdefault(win, tr)`.
+`setdefault` does not overwrite, so re-scoring a candidate into an existing
+export kept the **stale** traces and silently discarded the new ones. On a fresh
+sweep every index is new and it behaves like assignment, so the defect is
+unreachable except when patching -- which is exactly what verification does. It
+presented as the exporter having failed to write `sd` at all.
