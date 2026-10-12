@@ -1,0 +1,295 @@
+"""Three-category model selection.
+
+The user specifies, in order:
+
+1. ``ModelUse`` -- simulation/assimilation or forecast. These take different
+   training and data paths, so it is a structural choice rather than a weight:
+   it determines which inputs are even available to the candidate pool.
+2. ``OutputType`` -- deterministic or probabilistic. Asking for probabilistic
+   restricts the field to models that emit a distribution, and brings the
+   distributional accuracy metric into play.
+3. Weights across three categories -- accuracy, maintainability,
+   interpretability -- and optionally across the metrics within a category,
+   which are equally weighted by default.
+
+**Only weights.** There are no hard constraints, so the user cannot
+over-specify the problem into infeasibility, and every candidate stays visible
+and comparable across both the individual metrics and the aggregate categories.
+
+Three metrics per category, deliberately. A wider selection surface is not one a
+user can hold in their head; the taxonomy this draws on names many more subsets
+that can be instrumented later if they earn their place.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import Enum
+
+import numpy as np
+import pandas as pd
+
+
+class ModelUse(str, Enum):
+    """Simulation and forecasting need different training and data paths."""
+    SIMULATION = "simulation"      # hindcast / assimilation over a completed record
+    FORECAST = "forecast"
+
+
+class OutputType(str, Enum):
+    DETERMINISTIC = "deterministic"
+    PROBABILISTIC = "probabilistic"
+
+
+# --------------------------------------------------------------------------- #
+# Categories and metrics
+# --------------------------------------------------------------------------- #
+
+@dataclass(frozen=True)
+class Metric:
+    """One scored quantity."""
+    name: str
+    axis: str
+    higher_is_better: bool
+    description: str
+    #: Already a skill score on [0, 1], so it is read in native units rather
+    #: than min-max normalised against whatever else happens to be in the pool.
+    native_unit_interval: bool = False
+    #: Only meaningful when a probabilistic model is requested.
+    probabilistic_only: bool = False
+
+
+METRICS: tuple = (
+    # --- Accuracy ------------------------------------------------------- #
+    Metric("level_skill", "accuracy", True,
+           "Skill score against a climatology baseline -- overall closeness.",
+           native_unit_interval=True),
+    Metric("shape_skill", "accuracy", True,
+           "Peak timing and magnitude agreement, which scheduling decisions "
+           "bind on even at identical RMSE.",
+           native_unit_interval=True),
+    Metric("tail_skill", "accuracy", True,
+           "Skill restricted to the upper decile. Thermal compliance is a tail "
+           "event, so this can invert the ranking the overall level produces.",
+           native_unit_interval=True),
+    Metric("crps_skill", "accuracy", True,
+           "CRPS skill -- scores the whole predictive distribution, not a point.",
+           native_unit_interval=True, probabilistic_only=True),
+
+    # --- Maintainability ------------------------------------------------ #
+    Metric("drift_robustness", "maintainability", True,
+           "Skill retained across months since the last fit. Sets how often the "
+           "model must be retrained.",
+           native_unit_interval=True),
+    Metric("input_loss_robustness", "maintainability", True,
+           "Skill retained with the worst single input unavailable. Graceful "
+           "versus silent failure is the operative distinction.",
+           native_unit_interval=True),
+    Metric("dependency_surface", "maintainability", False,
+           "Count of external feeds that must be kept running."),
+
+    # --- Interpretability ----------------------------------------------- #
+    Metric("feature_attribution", "interpretability", True,
+           "Concentration of exact Shapley attribution -- how few named inputs "
+           "carry the explanation.",
+           native_unit_interval=True),
+    Metric("structural_transparency", "interpretability", True,
+           "Share of parameters carrying physical meaning, discounted by how "
+           "many are spent. Separates 'explainable afterwards' from 'built out "
+           "of explainable pieces'.",
+           native_unit_interval=True),
+    Metric("reproducibility", "interpretability", True,
+           "Share of reruns identical given pinned inputs and seed.",
+           native_unit_interval=True),
+)
+
+AXES: tuple = ("accuracy", "maintainability", "interpretability")
+
+METRIC_BY_NAME = {m.name: m for m in METRICS}
+
+
+def metrics_for(output_type: OutputType) -> list:
+    """Metrics in play for the requested output type."""
+    if output_type == OutputType.PROBABILISTIC:
+        return list(METRICS)
+    return [m for m in METRICS if not m.probabilistic_only]
+
+
+# --------------------------------------------------------------------------- #
+# Preferences
+# --------------------------------------------------------------------------- #
+
+@dataclass
+class Preferences:
+    """What the user specifies. Weights only -- no constraints."""
+    model_use: ModelUse = ModelUse.SIMULATION
+    output_type: OutputType = OutputType.DETERMINISTIC
+    #: Relative importance of the three categories. Equal by default.
+    axis_weights: dict = field(default_factory=lambda: {a: 1.0 for a in AXES})
+    #: Optional per-metric weights. Unset metrics weigh equally within a category.
+    metric_weights: dict = field(default_factory=dict)
+    description: str = ""
+
+    def normalised_axis_weights(self) -> dict:
+        total = sum(self.axis_weights.get(a, 0.0) for a in AXES) or 1.0
+        return {a: self.axis_weights.get(a, 0.0) / total for a in AXES}
+
+    def normalised_metric_weights(self, axis: str, metrics: list) -> dict:
+        names = [m.name for m in metrics if m.axis == axis]
+        raw = {n: float(self.metric_weights.get(n, 1.0)) for n in names}
+        total = sum(raw.values()) or 1.0
+        return {n: v / total for n, v in raw.items()}
+
+
+# --------------------------------------------------------------------------- #
+# Scoring
+# --------------------------------------------------------------------------- #
+
+def _to_unit(series: pd.Series, higher_is_better: bool, native: bool,
+             basis: pd.Series = None) -> pd.Series:
+    """Put a metric on [0, 1] where 1 is best.
+
+    Skill scores keep their native scale, so 0.8 means the same thing regardless
+    of what else is in the pool. Everything else is min-max normalised against
+    the candidates, which makes it relative -- the honest reading is "best
+    available here", not "good".
+
+    ``basis`` is the subset the min and max are taken from, which is not always
+    the subset being scored: candidates excluded by the output type are still
+    scored, but against the range of the models actually in contention. Pass
+    None to use the series itself.
+
+    Undefined values score neutral (0.5) rather than propagating NaN, which
+    would silently drop the candidate rather than rank it.
+    """
+    s = pd.to_numeric(series, errors="coerce").astype("float64")
+    if native:
+        out = s if higher_is_better else 1.0 - s
+        return out.clip(0.0, 1.0).fillna(0.5)
+
+    b = s if basis is None else pd.to_numeric(basis, errors="coerce").astype("float64")
+    finite = b[np.isfinite(b)]
+    if finite.empty:
+        return pd.Series(np.full(len(s), 0.5), index=s.index)
+    lo, hi = finite.min(), finite.max()
+    if np.isclose(lo, hi):
+        return pd.Series(np.ones(len(s)), index=s.index)
+    scaled = (s - lo) / (hi - lo)
+    out = scaled if higher_is_better else 1.0 - scaled
+    return out.fillna(0.5)
+
+
+def score(candidates: pd.DataFrame, preferences: Preferences) -> pd.DataFrame:
+    """Score and rank candidates.
+
+    Adds a ``<metric>_score`` on [0, 1] for each metric, a ``<category>_score``
+    for each category, and an ``overall_score``.
+
+    The only thing that removes a candidate is the output type: asking for a
+    probabilistic model excludes those that emit no distribution. Those are kept
+    in the frame with ``eligible`` False so their relative standing is still
+    visible -- they are simply not ranked.
+    """
+    df = candidates.copy()
+    active = metrics_for(preferences.output_type)
+
+    df["eligible"] = True
+    df["ineligible_reason"] = ""
+    if preferences.output_type == OutputType.PROBABILISTIC:
+        has_dist = df.get("is_probabilistic",
+                          pd.Series(True, index=df.index)).astype(bool)
+        df.loc[~has_dist, "eligible"] = False
+        df.loc[~has_dist, "ineligible_reason"] = "emits no predictive distribution"
+
+    pool = df[df.eligible] if df.eligible.any() else df
+    for m in active:
+        if m.name not in df.columns:
+            df[f"{m.name}_score"] = np.nan
+            continue
+        # Score every candidate, but take the min-max range from the pool that
+        # is actually in contention. Scoring only `pool` and reindexing back
+        # left the excluded rows as NaN, which fillna later flattened to a
+        # uniform 0.5 -- defeating the promise made above that their relative
+        # standing stays visible.
+        df[f"{m.name}_score"] = _to_unit(
+            df[m.name], m.higher_is_better, m.native_unit_interval,
+            basis=pool[m.name])
+
+    axis_w = preferences.normalised_axis_weights()
+    overall = pd.Series(0.0, index=df.index)
+    for axis in AXES:
+        weights = preferences.normalised_metric_weights(axis, active)
+        axis_score = pd.Series(0.0, index=df.index)
+        used = 0.0
+        for name, w in weights.items():
+            col = f"{name}_score"
+            if col not in df.columns or df[col].isna().all():
+                continue
+            axis_score = axis_score + w * df[col].fillna(0.5)
+            used += w
+        axis_score = axis_score / used if used > 0 else pd.Series(np.nan, index=df.index)
+        df[f"{axis}_score"] = axis_score
+        overall = overall + axis_w[axis] * axis_score.fillna(0.5)
+
+    df["overall_score"] = overall
+    df.loc[~df.eligible, "overall_score"] = np.nan
+    # kind="stable" is not cosmetic. Exact ties happen -- four candidates share
+    # 0.4883333333333333 in the current simulation pool -- and pandas' default
+    # quicksort orders them arbitrarily, so the pick among tied models could
+    # change between runs or pandas versions. Stable sorting falls back to the
+    # order the candidates were generated in, which is at least reproducible.
+    return df.sort_values("overall_score", ascending=False, kind="stable",
+                          na_position="last").reset_index(drop=True)
+
+
+def explain(ranked: pd.DataFrame, preferences: Preferences, top: int = 3) -> str:
+    """A readable account of the ranking and what drove it."""
+    active = metrics_for(preferences.output_type)
+    axis_w = preferences.normalised_axis_weights()
+    eligible = ranked[ranked.eligible]
+    excluded = ranked[~ranked.eligible]
+
+    lines = [
+        "MODEL RECOMMENDATION",
+        "=" * 78,
+        f"  use        : {preferences.model_use.value}",
+        f"  output     : {preferences.output_type.value}",
+        "  weights    : " + ", ".join(f"{a} {w:.0%}" for a, w in axis_w.items()),
+        "",
+        f"  {len(eligible)} of {len(ranked)} candidates ranked.",
+    ]
+    for reason, n in excluded.ineligible_reason.value_counts().items():
+        if reason:
+            lines.append(f"    {n:3d} not ranked -- {reason}")
+
+    if eligible.empty:
+        lines.append("\n  No candidate can serve the requested output type.")
+        return "\n".join(lines)
+
+    lines += ["", f"TOP {min(top, len(eligible))}", "-" * 78]
+    for i, (_, r) in enumerate(eligible.head(top).iterrows(), start=1):
+        lines.append(f"  {i}. {r.model_id}    overall {r.overall_score:.3f}")
+        lines.append("      " + "   ".join(
+            f"{a}: {r.get(a + '_score', float('nan')):.2f}" for a in AXES))
+
+    best = eligible.iloc[0]
+    lines += ["", "WHAT DROVE THE LEADER", "-" * 78]
+    for axis in AXES:
+        weights = preferences.normalised_metric_weights(axis, active)
+        parts = []
+        for name in weights:
+            col = f"{name}_score"
+            if col in eligible.columns and np.isfinite(best.get(col, np.nan)):
+                rank = int((eligible[col] > best[col]).sum()) + 1
+                parts.append(f"{name:24s} {best[col]:.2f}  (#{rank} of {len(eligible)})")
+        if parts:
+            lines.append(f"  {axis} [{axis_w[axis]:.0%}]")
+            lines += [f"      {p}" for p in parts]
+
+    if len(eligible) > 1:
+        gap = best.overall_score - eligible.iloc[1].overall_score
+        lines += ["", f"  Margin over the runner-up: {gap:.3f}."]
+        if gap < 0.05:
+            lines.append("  Narrow -- these are close to interchangeable, and the "
+                         "choice can reasonably rest on grounds outside this scoring.")
+    return "\n".join(lines)

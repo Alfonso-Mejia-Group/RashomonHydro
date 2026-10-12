@@ -1,0 +1,40 @@
+% Build target for docs/algorithms.tex.
+%
+% algorithms.tex is a fragment -- algorithm environments and one table, no
+% preamble -- so that it can be \input into the manuscript without carrying a
+% documentclass with it. This wrapper supplies the preamble so the algorithms
+% can be compiled and proofread on their own.
+%
+%   pdflatex algorithms_standalone      (twice: the \ref cross-references
+%   pdflatex algorithms_standalone       resolve on the second pass)
+%
+% or in VS Code with LaTeX Workshop: open this file and press Ctrl+Alt+B.
+
+\documentclass[11pt]{article}
+
+\usepackage[a4paper,margin=2.4cm]{geometry}
+\usepackage[ruled,vlined,linesnumbered]{algorithm2e}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+
+% algorithm2e floats are numbered per-document here; in the manuscript they
+% will pick up whatever numbering the class imposes.
+\title{Model selection framework: algorithms}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+
+\noindent
+These are the algorithms as implemented, not as intended. Where the code does
+something narrower than the design --- hyperparameters enumerated rather than
+tuned by resampling, for instance --- the algorithm states the narrower thing.
+
+\bigskip
+\input{algorithms}
+
+\end{document}
