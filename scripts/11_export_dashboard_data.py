@@ -185,7 +185,49 @@ def build_candidates(raw, inventory, model_use):
                 })
                 rows.append(m)
         print(f"    ma={ma:4d} align={align:6s} -> {len(rows)} candidates", flush=True)
+
+    _disambiguate(rows)
     return rows, ceilings
+
+
+def _disambiguate(rows: list) -> None:
+    """Make `model_id` identify a candidate, in place.
+
+    CONFIGS may list one model family several times with different
+    hyperparameters, but the label was built from family, feature set, window
+    and alignment only -- so 160 of 416 simulation candidates shared a label
+    with another. Rows under `Ridge . final_temp . ma72 . right` differed in
+    level_skill (0.870 vs 0.873), shape_skill (0.548 vs 0.587),
+    holdout_level_skill (0.717 vs 0.758) and feature_attribution (0.556 vs
+    0.333) -- the same name over materially different results.
+
+    Inside the dashboard that is survivable, because everything keys on array
+    position. Outside it is not: a results table with two identically named
+    rows and a 0.04 gap in held-out skill is unreadable, and any join or
+    deduplication on the label silently keeps whichever row happened to sort
+    last. That is not hypothetical -- it produced a wrong answer while
+    checking whether ternary positions depend on the weighting.
+
+    The suffix is added ONLY where a label is shared, so the 256 already-unique
+    labels stay short.
+    """
+    from collections import defaultdict
+    groups = defaultdict(list)
+    for r in rows:
+        groups[r["model_id"]].append(r)
+
+    for label, group in groups.items():
+        if len(group) < 2:
+            continue
+        # Distinct hyperparameters resolve it; identical ones cannot, and a
+        # positional index would be a different and worse kind of label, so
+        # those are left alone and reported.
+        if len({r.get("hyperparam") for r in group}) == len(group):
+            for r in group:
+                r["model_id"] = f"{label} · {r['hyperparam']}"
+        else:
+            print(f"    NOTE: {len(group)} candidates share '{label}' and are "
+                  f"not separated by hyperparam", flush=True)
 
 
 def clean(value):

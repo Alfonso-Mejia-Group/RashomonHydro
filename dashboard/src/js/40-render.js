@@ -29,7 +29,9 @@
     } else {
       B.renderTernary(rows, aw);
       document.getElementById("chart-meta").textContent =
-        "all three categories at once — position is the mix, size is the overall score";
+        "all three categories at once — position is the balance between them, "
+        + "size is the weighted score the ranking sorts on. A model strong on "
+        + "all three sits at the centre whatever your weights are.";
     }
     // A forecast is read out along its horizon, not along the calendar, so
     // the two uses get different axes rather than one compromise.
