@@ -310,7 +310,7 @@
       sw.style.background = B.FAMILY_COLOUR[c.row.c.family] || "#7A8A93";
       btn.appendChild(sw);
 
-      let label = "#" + c.rank + " " + c.row.c.family + " · " + c.row.c.feature_set;
+      let label = "#" + c.rank + " " + B.candidateLabel(c.row.c);
       if (c.trace) {
         // Score against the candidate's OWN frame. Different transformations
         // keep different rows, so comparing a trace to another frame's observed

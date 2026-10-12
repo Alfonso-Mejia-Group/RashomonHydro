@@ -23,36 +23,33 @@
   }
 
   /**
-   * The baseline candidate's trace for `win`, or null.
+   * Chips for this window: the top five, plus any baseline that missed them.
    *
-   * Persistence is drawn ALWAYS and ranked NEVER. It is the yardstick the whole
-   * panel is measured against, so letting it compete for one of five slots
-   * would drop it from view exactly when the candidates start beating it --
-   * which is the moment it matters most. Keeping it out of `ranked` also keeps
-   * it out of the relative scores, which are normalised across the shown pool.
+   * The baselines used to be filtered out of the ranking here and drawn
+   * unconditionally, on the reasoning that a yardstick should not compete for a
+   * slot. That hid the more interesting fact. Persistence and damped
+   * persistence are scored on the same footing as everything else, so when one
+   * of them places in the top five that IS the result -- it says the fitted
+   * models have not earned their maintenance cost on this window -- and a
+   * panel that quietly excluded them could never show it.
+   *
+   * So they rank normally and are marked where they land. They are also
+   * appended when they miss the cut, because a reference you cannot draw is not
+   * serving as a reference.
    */
-  function baselineFor(win) {
-    const S = B.FCSERIES && B.FCSERIES.series;
-    if (!S) return null;
-    const cands = (B.DATA.uses[B.state.use] || {}).candidates || [];
-    return cands.filter(x => (x.tags || []).indexOf("baseline") >= 0)
-      .map(c => {
-        const entry = S[String(c._series_index)];
-        const traces = entry && entry[win] ? entry[win] : null;
-        return traces && traces.length ? { c: c, traces: traces } : null;
-      }).filter(Boolean);
-  }
-
-  /** Traces for the current window, for the top-ranked candidates. */
   function chipsFor(ranked, win) {
     const S = B.FCSERIES && B.FCSERIES.series;
     if (!S) return [];
-    return ranked.filter(r => (r.c.tags || []).indexOf("baseline") < 0)
-                 .slice(0, 5).map((r, i) => {
+    const take = r => {
       const entry = S[String(r.c._series_index)];
-      return { rank: i + 1, row: r, idx: r.c._series_index,
+      return { rank: ranked.indexOf(r) + 1, row: r, idx: r.c._series_index,
+               baseline: B.isBaseline(r.c),
                traces: entry && entry[win] ? entry[win] : null };
-    });
+    };
+    const top = ranked.slice(0, 5);
+    const extraBaselines = ranked.filter(
+      r => B.isBaseline(r.c) && top.indexOf(r) < 0);
+    return top.concat(extraBaselines).map(take);
   }
 
   B.renderLeadPlot = function renderLeadPlot(ranked) {
@@ -81,7 +78,13 @@
       return;
     }
 
-    if (B.state.traces === null) B.state.traces = new Set([withTraces[0].idx]);
+    if (B.state.traces === null) {
+      // Opens on the leading candidate plus the baselines, so the comparison
+      // that matters is on screen before anything is clicked. Either can be
+      // switched off like any other trace.
+      B.state.traces = new Set(
+        withTraces.filter((c, i) => i === 0 || c.baseline).map(c => c.idx));
+    }
     const active = withTraces.filter(c => B.state.traces.has(c.idx));
     // Deselecting every candidate shows no candidate. The panel previously fell
     // back to the top-ranked one, because `shown[0]` supplied both the origin
@@ -120,9 +123,6 @@
       const t = at(c.traces); if (!t) return;
       t.pred.forEach(consider); t.obs.forEach(consider);
     });
-    const bases = baselineFor(win).map(b => ({ c: b.c, t: at(b.traces) }))
-                                  .filter(b => b.t);
-    bases.forEach(b => b.t.pred.forEach(consider));
 
     // Under Probabilistic the envelope sets the extent, not the mean -- a band
     // that runs off the top of the panel reads as no band at all.
@@ -132,9 +132,9 @@
         const t = at(c.traces);
         if (!t || !t.sd) return;
         for (let i = 0; i < t.pred.length; i++) {
-          const m = t.pred[i], e = t.sd[i];
-          if (m === null || e === null || !isFinite(m) || !isFinite(e)) continue;
-          consider(m - 1.96 * e); consider(m + 1.96 * e);
+          const mu = t.pred[i], e = t.sd[i];
+          if (mu === null || e === null || !isFinite(mu) || !isFinite(e)) continue;
+          consider(mu - 1.96 * e); consider(mu + 1.96 * e);
         }
       });
     }
@@ -221,21 +221,13 @@
       });
     }
 
-    bases.forEach(b => {
-      const colour = B.FAMILY_COLOUR[b.c.family] || "#E58B8B";
-      svg.appendChild(el("path", {
-        d: path(b.t.pred, b.t.lead), fill: "none", stroke: colour,
-        "stroke-width": "1.6", "stroke-dasharray": "2 2"
-      }));
-      // No inline label: the legend chip names it, and at 384 hours the two
-      // baselines converge closely enough that their labels collided with each
-      // other and with the traces they are there to be compared against.
-    });
     shown.forEach(c => {
       const t = at(c.traces); if (!t) return;
-      svg.appendChild(el("path", { d: path(t.pred, t.lead), fill: "none",
-                                   stroke: B.traceColour(c.row.c.family, c.rank - 1),
-                                   "stroke-width": "1.5" }));
+      svg.appendChild(el("path", Object.assign({
+        d: path(t.pred, t.lead), fill: "none",
+        stroke: B.traceColour(c.row.c.family, c.rank - 1),
+        "stroke-width": c.baseline ? "1.6" : "1.5"
+      }, c.baseline ? { "stroke-dasharray": "2 2" } : {})));
     });
     host.appendChild(svg);
 
@@ -261,7 +253,7 @@
       sw.style.background = B.traceColour(c.row.c.family, c.rank - 1);
       btn.appendChild(sw);
 
-      let label = "#" + c.rank + " " + c.row.c.architecture;
+      let label = "#" + c.rank + " " + B.candidateLabel(c.row.c);
       const t = at(c.traces);
       if (t) {
         let n = 0, se = 0;
@@ -282,24 +274,14 @@
         }
       }
       btn.appendChild(document.createTextNode(label));
-      legend.appendChild(btn);
-    });
-
-    bases.forEach(b => {
-      const chip = B.el("span", "chip static");
-      const sw = B.el("span", "swatch");
-      sw.style.background = B.FAMILY_COLOUR[b.c.family] || "#E58B8B";
-      chip.appendChild(sw);
-      let txt = (b.c.family === "DampedPersistence"
-                 ? "damped persistence" : "persistence") + " (baseline)";
-      let n = 0, se = 0;
-      for (let i = 0; i < b.t.pred.length; i++) {
-        const d = b.t.pred[i] - b.t.obs[i];
-        if (isFinite(d)) { n++; se += d * d; }
+      if (c.baseline) {
+        const tag = B.el("span", "tag-base");
+        // Placing in the top five is the point worth marking: it says the
+        // fitted models did not beat a reference that fits nothing.
+        tag.textContent = c.rank <= 5 ? "baseline · top 5" : "baseline";
+        btn.appendChild(tag);
       }
-      if (n) txt += "  RMSE " + Math.sqrt(se / n).toFixed(3);
-      chip.appendChild(document.createTextNode(txt));
-      legend.appendChild(chip);
+      legend.appendChild(btn);
     });
 
     const obsChip = B.el("span", "chip static");
@@ -317,10 +299,13 @@
           ? "held-out origins from " + w.test_start
           : "selection origins " + w.select_start + " → " + w.test_start)
         + "  ·  one issued forecast, " + H + " h horizon"
-        + (w.interim ? "  ·  INTERIM WINDOWS: the GFS archive stops at "
-             + "2023-05-31 and the gage is out 2022-07 to 2022-10, so these are "
-             + "not the bench's own partitions and the forecast and simulation "
-             + "halves are not yet comparable" : "");
+        // Read the caveat from the export rather than restating it here. The
+        // hardcoded copy still claimed the archive stopped at 2023-05-31 long
+        // after the windows moved to 2023-07-01/2023-11-15 -- a caption
+        // contradicting the data it captions, which is worse than no caption.
+        + (w.interim
+             ? "  ·  INTERIM WINDOWS: " + (w.reason || "not the bench's own partitions")
+             : "");
     }
   };
 })(window.Bench);
