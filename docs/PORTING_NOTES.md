@@ -2208,6 +2208,12 @@ presented as the exporter having failed to write `sd` at all.
 
 ## 31. The forecast half on the bench's own windows (2026-10-16)
 
+> **Table superseded by section 35.** The windows here are correct and remain
+> the bench's own, but candidates were ranked over row sets that differed by
+> candidate -- the recursive family kept ~9% more rows, and those were easier.
+> On common evidence the leader's margin over damped persistence falls from
+> 0.080 to 0.005. Do not cite the figures below; the window discussion stands.
+
 The GFS extraction completed on 2026-10-18: 5,824 of 5,844 cycles across
 2021-01-01 to 2024-12-31 carrying all three variables, 99.7%, with the twenty
 absentees concentrated in early 2021 where the runs survive only on RDA. The
@@ -2609,3 +2615,103 @@ predicts ahead from NWP forcing plus one observation. Their skill figures
 frames this as a value-of-information contrast, which is the only defensible
 reading; the risk is a reader seeing two numbers on one axis and taking it for
 a model comparison.
+
+---
+
+## 35. The forecast half on common evidence (2026-10-20)
+
+Section 31's table is superseded. It ranked candidates on row sets that differed
+by candidate (section 34.2); this is the same sweep with every candidate held to
+identical rows.
+
+    select   2023-07-01 -> 2024-01-31   240 origins
+    test     2024-02-01 -> 2024-09-14   240 origins
+    coverage 0.839 for ALL 64 candidates -- a single value, which is the point
+
+    architecture              best holdout   via          models
+    autoregressive                   1.349   Huber             1
+    damped-persistence               1.354   --                0
+    persistence                      1.694   --                0
+    single+anchor                    1.953   Huber             1
+    lead-as-feature+anchor           1.956   Huber             1
+    per-lead-band-24h+anchor         2.448   ElasticNet       16
+    per-lead-band-6h+anchor          2.448   ElasticNet       64
+    per-lead-band-1h+anchor          2.473   GPR-linear      384
+    autoregressive-ss0.5             3.095   Huber             1
+    autoregressive-ss0               5.048   PCR               1
+
+### 35.1 The fitted advantage was mostly the evaluation set
+
+The leader's margin over a zero-parameter baseline:
+
+    section 31, own row sets      1.274 vs 1.354   =  0.080
+    here, common rows             1.349 vs 1.354   =  0.005
+
+A sixteenfold reduction. Section 32 had already shown the 0.080 was not
+separable from noise; equalising the evidence shows most of it was not there at
+all. The recursive family had been scored on ~9% more rows -- the origins with
+no gage reading at issue time, which anchored models must drop -- and those rows
+were easier.
+
+Paired moving-block bootstrap over origins on the common set, 4,000 draws:
+
+    DampedPersistence          +0.028  [-0.220, +0.275]   INDISTINGUISHABLE
+    GLM/autoregressive         +0.050  [-0.110, +0.205]   INDISTINGUISHABLE
+    Ridge/autoregressive       +0.054  [-0.110, +0.211]   INDISTINGUISHABLE
+    GPR-linear/autoregressive  +0.051  [-0.116, +0.210]   INDISTINGUISHABLE
+    ------------------------------------------------------------------
+    SVR-linear/autoregressive  +0.282  [+0.058, +0.543]   worse
+    Persistence                +0.390  [+0.017, +0.661]   worse
+    Huber/single+anchor        +0.617  [+0.201, +1.035]   worse
+
+Effective sample size 17.5 against a nominal 240. Four of nineteen compared
+candidates are indistinguishable from the leader, and one of them has no
+parameters.
+
+### 35.2 The 384-model result that section 31 could not report
+
+Section 31.3 recorded that `per-lead-band-1h` was skipped for all twelve
+learners by the cost guard, leaving the 1 -> 384 monotonicity claim unsupported
+on the bench's own windows. It now has a result, and the claim holds across the
+full range:
+
+    models to maintain      1      16      64     384
+    best hold-out RMSE   1.953   2.448   2.448   2.473
+
+Classical per-projection MOS is the most expensive design in the pool and the
+least accurate, by a margin that grows with the number of fitted objects.
+
+### 35.3 What this does to the paper's claim
+
+Every structural finding survives, and one is sharpened to the point of being
+uncomfortable.
+
+Survives: recursive beats direct; more fitted objects is monotonically worse;
+linear learners sweep the top; scheduled sampling loses to plain teacher forcing
+(3.095 and 5.048 against 1.349).
+
+Sharpened: the best model in a 64-candidate pool spanning twelve learners and
+nine architectures beats a zero-parameter damped-persistence baseline by 0.005
+degC RMSE, with a paired interval of [-0.220, +0.275]. Flat persistence IS
+separable (+0.390, interval clear of zero), so the record distinguishes "the
+anomaly decays" from "it does not" while refusing to distinguish "a fitted
+model" from "the decay law".
+
+The defensible claim is therefore not "a simple model suffices" but something
+stronger and less comfortable: at this level of data sparsity the Rashomon set
+contains a model with no parameters, and seven months of hold-out cannot
+separate it from the best thing in the pool.
+
+### 35.4 Record of what moved, and why
+
+Three successive corrections moved this number, each in the same direction:
+
+    section 29   interim 2023-11-15 split, two winter months   margin 2.7x
+    section 31   bench's own windows, own row sets             margin 1.33x
+    section 32   paired bootstrap on that                      not separable
+    section 35   bench's own windows, common rows              margin 0.005
+
+An easy evaluation window, an uneven evaluation set, and a nominal sample size
+forty times the effective one each flattered the fitted models, and all three
+had to be removed before the number stopped moving. None of the three was
+visible in the ranking itself.
