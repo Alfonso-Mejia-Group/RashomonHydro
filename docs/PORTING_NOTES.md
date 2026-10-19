@@ -2414,3 +2414,75 @@ The sequence is worth recording as a methodological point rather than only a
 correction: an easy evaluation window and a large nominal sample size produced
 a confident wrong answer twice over, and only the effective sample size -- 18,
 against a nominal 240 -- revealed it.
+
+---
+
+## 33. Skill against lead time, and what the aggregate was hiding (2026-10-19)
+
+Both halves of the bench are now scored on the same hold-out window and against
+the same hour-of-year climatology, so their skill numbers sit on one scale for
+the first time:
+
+    simulation   best hold-out level_skill  0.803
+    forecast     best hold-out level_skill  0.375
+
+### 33.1 This is not a model comparison
+
+They are different tasks on different information:
+
+    simulation   reconstruct TW from 10 contemporaneous in-situ depth sensors
+    forecast     predict TW to 384 h from GFS forcing plus one observation at
+                 issue time
+
+The simulation model reads nine other depths in the same reservoir at the same
+instant. The forecast model has no water sensors after issue time at all.
+"0.803 beats 0.375" is not a statement about model quality; it is a statement
+about what each information set is worth. The simulation figure is a ceiling
+from a different problem, not an asymptote the forecast could approach.
+
+### 33.2 The aggregate hid the shape
+
+`figures/skill_vs_lead.png`, from `scripts/17_skill_vs_lead.py`. Skill is
+computed per lead against the climatology on exactly that lead's verifying
+rows, because the verifying set differs by lead.
+
+                            skill @ 3 h   @ 384 h
+    Huber/autoregressive         +0.970    -0.226
+    damped persistence           +0.976    +0.013
+    persistence                  +0.979    -1.356
+    simulation ceiling           +0.803     flat
+
+Five things the single 0.375 concealed.
+
+**Forecast skill starts above the simulation ceiling.** All three exceed 0.80
+out to roughly 48 hours. The observation at issue time is worth more over the
+first two days than ten contemporaneous depth sensors are.
+
+**The crossover is near 48 h.** That is where in-situ sensing begins to beat a
+forecast -- an operational number, and precisely what an aggregate erases.
+
+**The fitted model and the decay law are inseparable at every lead**, not merely
+on average. Section 32 showed the aggregate difference is not significant; this
+shows it is not an averaging artefact either. There is no lead range in which
+the autoregressive model pulls away from damped persistence.
+
+**Damped persistence wins at long lead.** Past about 336 h it crosses above,
+ending +0.013 against -0.226. The fitted model becomes WORSE THAN CLIMATOLOGY at
+two weeks while the decay law does not -- error accumulation over 128 recursive
+steps, the failure mode section 24 predicted and section 31's aggregate could
+not show.
+
+**Flat persistence collapses to -1.356**, more than twice climatology's error.
+So the record separates "the anomaly decays" from "it does not" very sharply,
+while refusing to separate the fitted model from the decay law.
+
+### 33.3 The figure
+
+Palette: slots 1-3 of the reference categorical theme, validated with the
+dataviz checker rather than chosen by eye -- all six checks pass on a light
+surface, worst adjacent CVD dE 9.2 (deutan) against 27.6 normal-vision. Three
+series, so each is direct-labelled as well as present in the legend; identity
+never rests on colour alone. The simulation ceiling is drawn in ink rather than
+a fourth hue, because it is a reference line and not a candidate.
+
+Exported as PNG, PDF and CSV so the numbers behind the figure travel with it.
