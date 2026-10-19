@@ -38,6 +38,34 @@
          + "<span class='lbl-rest'>" + B.esc(full.slice(i)) + "</span>";
   }
 
+  /**
+   * How a candidate stands against the leader, as a short tag, or null.
+   *
+   * A ranking orders candidates; it does not say which differences the record
+   * can actually support. On this data it mostly cannot: the hold-out carries
+   * an effective sample size near 18 against a nominal 240, because adjacent
+   * origins verify over overlapping 384-hour windows. The leading model is not
+   * separable from a zero-parameter baseline (PORTING_NOTES 32), and a table
+   * that silently ranks them first and fifth implies a precision the data does
+   * not have.
+   *
+   * Computed for the top N only. Below that the gap is wide enough that the
+   * question does not arise, and `null` is returned rather than a verdict for
+   * a comparison that was never run.
+   */
+  B.leaderVerdict = function leaderVerdict(c) {
+    const v = c.vs_leader;
+    if (!v) return null;
+    if (v.is_leader) return { kind: "leader", text: "leader" };
+    if (v.distinguishable === undefined) return null;
+    return v.distinguishable
+      ? null                                  // clearly behind; the RMSE says so
+      : { kind: "tied", text: "tied with leader",
+          title: "paired bootstrap over origins: 95% CI ["
+                 + v.ci_lo + ", " + v.ci_hi + "] straddles zero, effective n ~ "
+                 + v.effective_n + " from " + v.n_origins + " origins" };
+  }
+
   B.normWeights = function normWeights(obj, keys) {
     const total = keys.reduce((a, k) => a + (obj[k] || 0), 0) || 1;
     const out = {};

@@ -30992,6 +30992,15 @@
       "378": 2.6193,
       "381": 2.6247,
       "384": 2.6041
+     },
+     "vs_leader": {
+      "delta_vs_leader": 0.4306,
+      "ci_lo": 0.0555,
+      "ci_hi": 0.7082,
+      "distinguishable": true,
+      "n_origins": 193,
+      "block_origins": 11,
+      "effective_n": 17.5
      }
     },
     {
@@ -31300,6 +31309,15 @@
       "378": 1.7592,
       "381": 1.7139,
       "384": 1.6853
+     },
+     "vs_leader": {
+      "delta_vs_leader": 0.065,
+      "ci_lo": -0.1851,
+      "ci_hi": 0.3132,
+      "distinguishable": false,
+      "n_origins": 193,
+      "block_origins": 11,
+      "effective_n": 17.5
      }
     },
     {
@@ -31615,6 +31633,15 @@
       "378": 2.9941,
       "381": 2.9989,
       "384": 3.022
+     },
+     "vs_leader": {
+      "delta_vs_leader": 0.7318,
+      "ci_lo": 0.3108,
+      "ci_hi": 1.1451,
+      "distinguishable": true,
+      "n_origins": 193,
+      "block_origins": 11,
+      "effective_n": 17.5
      }
     },
     {
@@ -31930,6 +31957,15 @@
       "378": 2.9515,
       "381": 2.9534,
       "384": 2.9738
+     },
+     "vs_leader": {
+      "delta_vs_leader": 0.7375,
+      "ci_lo": 0.3122,
+      "ci_hi": 1.1577,
+      "distinguishable": true,
+      "n_origins": 193,
+      "block_origins": 11,
+      "effective_n": 17.5
      }
     },
     {
@@ -32245,7 +32281,8 @@
       "378": 4.2737,
       "381": 4.272,
       "384": 4.281
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "GLM/per-lead-band-6h+anchor",
@@ -32560,7 +32597,8 @@
       "378": 4.3601,
       "381": 4.3178,
       "384": 4.2997
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "GLM/autoregressive",
@@ -32875,6 +32913,15 @@
       "378": 1.8599,
       "381": 1.8678,
       "384": 1.8685
+     },
+     "vs_leader": {
+      "delta_vs_leader": -0.0007,
+      "ci_lo": -0.1337,
+      "ci_hi": 0.1143,
+      "distinguishable": false,
+      "n_origins": 223,
+      "block_origins": 13,
+      "effective_n": 17.2
      }
     },
     {
@@ -33190,7 +33237,8 @@
       "378": 5.7964,
       "381": 5.8279,
       "384": 5.8484
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "GLM/autoregressive-ss0",
@@ -33505,7 +33553,8 @@
       "378": 5.4353,
       "381": 5.447,
       "384": 5.4786
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "Ridge/single+anchor",
@@ -33822,6 +33871,15 @@
       "378": 2.9939,
       "381": 2.9988,
       "384": 3.0219
+     },
+     "vs_leader": {
+      "delta_vs_leader": 0.7304,
+      "ci_lo": 0.3067,
+      "ci_hi": 1.1363,
+      "distinguishable": true,
+      "n_origins": 193,
+      "block_origins": 11,
+      "effective_n": 17.5
      }
     },
     {
@@ -34139,6 +34197,15 @@
       "378": 2.9516,
       "381": 2.9535,
       "384": 2.9739
+     },
+     "vs_leader": {
+      "delta_vs_leader": 0.7401,
+      "ci_lo": 0.3077,
+      "ci_hi": 1.1664,
+      "distinguishable": true,
+      "n_origins": 193,
+      "block_origins": 11,
+      "effective_n": 17.5
      }
     },
     {
@@ -34456,7 +34523,8 @@
       "378": 4.2703,
       "381": 4.2687,
       "384": 4.2776
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "Ridge/per-lead-band-6h+anchor",
@@ -34773,7 +34841,8 @@
       "378": 4.3436,
       "381": 4.3029,
       "384": 4.2848
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "Ridge/autoregressive",
@@ -35090,6 +35159,15 @@
       "378": 1.8647,
       "381": 1.8727,
       "384": 1.8733
+     },
+     "vs_leader": {
+      "delta_vs_leader": 0.0024,
+      "ci_lo": -0.1235,
+      "ci_hi": 0.1199,
+      "distinguishable": false,
+      "n_origins": 223,
+      "block_origins": 13,
+      "effective_n": 17.2
      }
     },
     {
@@ -35407,7 +35485,8 @@
       "378": 5.7901,
       "381": 5.8213,
       "384": 5.842
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "Ridge/autoregressive-ss0",
@@ -35724,7 +35803,8 @@
       "378": 5.4232,
       "381": 5.4346,
       "384": 5.4661
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "Lasso/single+anchor",
@@ -36042,6 +36122,15 @@
       "378": 2.931,
       "381": 2.9369,
       "384": 2.9426
+     },
+     "vs_leader": {
+      "delta_vs_leader": 0.771,
+      "ci_lo": 0.3188,
+      "ci_hi": 1.2092,
+      "distinguishable": true,
+      "n_origins": 193,
+      "block_origins": 11,
+      "effective_n": 17.5
      }
     },
     {
@@ -36360,6 +36449,15 @@
       "378": 2.933,
       "381": 2.9393,
       "384": 2.9452
+     },
+     "vs_leader": {
+      "delta_vs_leader": 0.7838,
+      "ci_lo": 0.3537,
+      "ci_hi": 1.2105,
+      "distinguishable": true,
+      "n_origins": 193,
+      "block_origins": 11,
+      "effective_n": 17.5
      }
     },
     {
@@ -36678,7 +36776,8 @@
       "378": 4.2111,
       "381": 4.2109,
       "384": 4.2123
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "Lasso/per-lead-band-6h+anchor",
@@ -36996,7 +37095,8 @@
       "378": 4.2593,
       "381": 4.2422,
       "384": 4.2402
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "Lasso/autoregressive",
@@ -37314,7 +37414,8 @@
       "378": 6.0156,
       "381": 6.0137,
       "384": 6.0178
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "Lasso/autoregressive-ss0.5",
@@ -37632,7 +37733,8 @@
       "378": 5.4896,
       "381": 5.5025,
       "384": 5.528
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "Lasso/autoregressive-ss0",
@@ -37950,7 +38052,8 @@
       "378": 6.1374,
       "381": 6.1267,
       "384": 6.1425
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "ElasticNet/single+anchor",
@@ -38267,6 +38370,15 @@
       "378": 2.9129,
       "381": 2.9191,
       "384": 2.9231
+     },
+     "vs_leader": {
+      "delta_vs_leader": 0.7666,
+      "ci_lo": 0.3376,
+      "ci_hi": 1.182,
+      "distinguishable": true,
+      "n_origins": 193,
+      "block_origins": 11,
+      "effective_n": 17.5
      }
     },
     {
@@ -38584,6 +38696,15 @@
       "378": 2.9236,
       "381": 2.9312,
       "384": 2.9369
+     },
+     "vs_leader": {
+      "delta_vs_leader": 0.7701,
+      "ci_lo": 0.3247,
+      "ci_hi": 1.1881,
+      "distinguishable": true,
+      "n_origins": 193,
+      "block_origins": 11,
+      "effective_n": 17.5
      }
     },
     {
@@ -38901,7 +39022,8 @@
       "378": 4.1832,
       "381": 4.1839,
       "384": 4.1834
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "ElasticNet/per-lead-band-6h+anchor",
@@ -39218,7 +39340,8 @@
       "378": 4.2287,
       "381": 4.1945,
       "384": 4.1925
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "ElasticNet/autoregressive",
@@ -39535,7 +39658,8 @@
       "378": 5.5234,
       "381": 5.5256,
       "384": 5.5405
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "ElasticNet/autoregressive-ss0.5",
@@ -39852,7 +39976,8 @@
       "378": 5.3392,
       "381": 5.3842,
       "384": 5.4284
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "ElasticNet/autoregressive-ss0",
@@ -40169,7 +40294,8 @@
       "378": 6.0517,
       "381": 6.049,
       "384": 6.0718
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "Huber/single+anchor",
@@ -40485,6 +40611,15 @@
       "378": 2.9175,
       "381": 2.9287,
       "384": 2.95
+     },
+     "vs_leader": {
+      "delta_vs_leader": 0.6572,
+      "ci_lo": 0.2201,
+      "ci_hi": 1.0951,
+      "distinguishable": true,
+      "n_origins": 193,
+      "block_origins": 11,
+      "effective_n": 17.5
      }
     },
     {
@@ -40801,6 +40936,15 @@
       "378": 2.9043,
       "381": 2.9147,
       "384": 2.934
+     },
+     "vs_leader": {
+      "delta_vs_leader": 0.6563,
+      "ci_lo": 0.2154,
+      "ci_hi": 1.0904,
+      "distinguishable": true,
+      "n_origins": 193,
+      "block_origins": 11,
+      "effective_n": 17.5
      }
     },
     {
@@ -41117,7 +41261,8 @@
       "378": 4.12,
       "381": 4.1209,
       "384": 4.1224
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "Huber/per-lead-band-6h+anchor",
@@ -41433,7 +41578,8 @@
       "378": 4.1741,
       "381": 4.1267,
       "384": 4.1066
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "Huber/autoregressive",
@@ -41749,6 +41895,9 @@
       "378": 1.8044,
       "381": 1.8135,
       "384": 1.8197
+     },
+     "vs_leader": {
+      "is_leader": true
      }
     },
     {
@@ -42065,7 +42214,8 @@
       "378": 3.8583,
       "381": 3.8639,
       "384": 3.9021
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "Huber/autoregressive-ss0",
@@ -42381,7 +42531,8 @@
       "378": 5.8733,
       "381": 5.9458,
       "384": 6.0083
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "PCR/single+anchor",
@@ -42697,7 +42848,8 @@
       "378": 6.9692,
       "381": 6.9235,
       "384": 6.9321
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "PCR/lead-as-feature+anchor",
@@ -43013,7 +43165,8 @@
       "378": 6.9737,
       "381": 6.9284,
       "384": 6.9369
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "PCR/per-lead-band-24h+anchor",
@@ -43329,7 +43482,8 @@
       "378": 6.266,
       "381": 6.2223,
       "384": 6.2746
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "PCR/per-lead-band-6h+anchor",
@@ -43645,7 +43799,8 @@
       "378": 5.7219,
       "381": 5.6788,
       "384": 5.7033
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "PCR/autoregressive",
@@ -43961,7 +44116,8 @@
       "378": 5.5204,
       "381": 5.5089,
       "384": 5.5493
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "PCR/autoregressive-ss0.5",
@@ -44277,7 +44433,8 @@
       "378": 5.5804,
       "381": 5.5654,
       "384": 5.6045
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "PCR/autoregressive-ss0",
@@ -44593,7 +44750,8 @@
       "378": 5.6373,
       "381": 5.6189,
       "384": 5.6568
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "GPR-linear/single+anchor",
@@ -44915,7 +45073,16 @@
       "381": 2.9988,
       "384": 3.0219
      },
-     "holdout_cover95": 0.861
+     "holdout_cover95": 0.861,
+     "vs_leader": {
+      "delta_vs_leader": 0.7383,
+      "ci_lo": 0.2831,
+      "ci_hi": 1.146,
+      "distinguishable": true,
+      "n_origins": 193,
+      "block_origins": 11,
+      "effective_n": 17.5
+     }
     },
     {
      "model_id": "GPR-linear/lead-as-feature+anchor",
@@ -45237,7 +45404,16 @@
       "381": 2.9535,
       "384": 2.9739
      },
-     "holdout_cover95": 0.8603
+     "holdout_cover95": 0.8603,
+     "vs_leader": {
+      "delta_vs_leader": 0.734,
+      "ci_lo": 0.3249,
+      "ci_hi": 1.1491,
+      "distinguishable": true,
+      "n_origins": 193,
+      "block_origins": 11,
+      "effective_n": 17.5
+     }
     },
     {
      "model_id": "GPR-linear/per-lead-band-24h+anchor",
@@ -45559,7 +45735,8 @@
       "381": 4.2687,
       "384": 4.2776
      },
-     "holdout_cover95": 0.8595
+     "holdout_cover95": 0.8595,
+     "vs_leader": null
     },
     {
      "model_id": "GPR-linear/per-lead-band-6h+anchor",
@@ -45881,7 +46058,8 @@
       "381": 4.3028,
       "384": 4.2847
      },
-     "holdout_cover95": 0.8679
+     "holdout_cover95": 0.8679,
+     "vs_leader": null
     },
     {
      "model_id": "GPR-linear/autoregressive",
@@ -46201,6 +46379,15 @@
       "378": 1.8647,
       "381": 1.8727,
       "384": 1.8733
+     },
+     "vs_leader": {
+      "delta_vs_leader": 0.0016,
+      "ci_lo": -0.1267,
+      "ci_hi": 0.121,
+      "distinguishable": false,
+      "n_origins": 223,
+      "block_origins": 13,
+      "effective_n": 17.2
      }
     },
     {
@@ -46521,7 +46708,8 @@
       "378": 5.7901,
       "381": 5.8213,
       "384": 5.842
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "GPR-linear/autoregressive-ss0",
@@ -46841,7 +47029,8 @@
       "378": 5.4232,
       "381": 5.4346,
       "384": 5.4661
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "SVR-linear/autoregressive",
@@ -47157,6 +47346,15 @@
       "378": 2.288,
       "381": 2.344,
       "384": 2.3727
+     },
+     "vs_leader": {
+      "delta_vs_leader": 0.3594,
+      "ci_lo": 0.167,
+      "ci_hi": 0.5981,
+      "distinguishable": true,
+      "n_origins": 223,
+      "block_origins": 13,
+      "effective_n": 17.2
      }
     },
     {
@@ -47473,7 +47671,8 @@
       "378": 5.8779,
       "381": 5.8827,
       "384": 5.8962
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "SVR-linear/autoregressive-ss0",
@@ -47789,7 +47988,8 @@
       "378": 8.1111,
       "381": 8.148,
       "384": 8.1056
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "RandomForest/single+anchor",
@@ -48103,7 +48303,8 @@
       "378": 4.2478,
       "381": 4.281,
       "384": 4.2775
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "RandomForest/lead-as-feature+anchor",
@@ -48417,7 +48618,8 @@
       "378": 4.2462,
       "381": 4.2782,
       "384": 4.2753
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "ExtraTrees/single+anchor",
@@ -48731,7 +48933,8 @@
       "378": 4.1506,
       "381": 4.1417,
       "384": 4.1329
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "ExtraTrees/lead-as-feature+anchor",
@@ -49045,7 +49248,8 @@
       "378": 4.2061,
       "381": 4.2023,
       "384": 4.1934
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "HistGradientBoosting/single+anchor",
@@ -49360,7 +49564,8 @@
       "378": 4.1816,
       "381": 4.2186,
       "384": 4.2032
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "HistGradientBoosting/lead-as-feature+anchor",
@@ -49675,7 +49880,8 @@
       "378": 4.1816,
       "381": 4.2186,
       "384": 4.2032
-     }
+     },
+     "vs_leader": null
     },
     {
      "model_id": "HistGradientBoosting/autoregressive",
@@ -49990,6 +50196,15 @@
       "378": 3.2535,
       "381": 3.2545,
       "384": 3.2138
+     },
+     "vs_leader": {
+      "delta_vs_leader": 1.1362,
+      "ci_lo": 0.7503,
+      "ci_hi": 1.5204,
+      "distinguishable": true,
+      "n_origins": 223,
+      "block_origins": 13,
+      "effective_n": 17.2
      }
     },
     {
@@ -50304,7 +50519,8 @@
       "378": 3.7659,
       "381": 3.7415,
       "384": 3.7713
-     }
+     },
+     "vs_leader": null
     }
    ],
    "problems": {}
@@ -50354,6 +50570,8 @@
    "MLP/per-lead-band-1h+anchor",
    "MLP/autoregressive-ss0.5",
    "MLP/autoregressive-ss0"
-  ]
+  ],
+  "leader": "Huber/autoregressive",
+  "distinguishability_top_n": 20
  }
 }
