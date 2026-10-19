@@ -990,6 +990,7 @@ def backtest(
     corrector: BiasCorrector = None,
     train_window_hours: int = None,
     refit_every: int = 1,
+    score_columns: list[str] = None,
 ) -> pd.DataFrame:
     """Score a forecast architecture the way it would be used.
 
@@ -999,6 +1000,10 @@ def backtest(
 
     ``refit_every`` refits only on every Nth origin and reuses the fit in
     between, which is what an operational system does -- retraining is not free.
+
+    ``score_columns`` overrides which columns a row must have to be scored.
+    Pass the union across every architecture being compared so they are all
+    measured on the same rows; see the note at the dropna below for why.
     """
     results = []
     model = None
@@ -1015,8 +1020,26 @@ def backtest(
         # dropped; issued rows missing a predictor cannot be forecast at all and
         # are counted rather than quietly imputed, because imputing the forcing
         # would invent the very signal the model is being asked to use.
+        # `score_columns` makes the scored rows IDENTICAL across architectures.
+        #
+        # Without it each architecture drops only what it personally cannot use,
+        # so an anchored model loses every origin with no gage reading at issue
+        # time while a recursive one keeps them. Measured on the bench's own
+        # hold-out that is a 36/26 split at coverage 0.839 against 0.915 -- the
+        # recursive family scored on 9% more rows. Those extra rows turn out to
+        # be EASIER, not harder: restricting a recursive model to the common set
+        # moved its RMSE from 1.555 to 1.594 while every anchored model was
+        # unchanged, so the gap it enjoyed was partly the evaluation set rather
+        # than the model. Candidates ranked on different evidence are not ranked
+        # at all.
+        #
+        # Callers comparing architectures should pass the UNION of every
+        # architecture's `needs_columns()`, so all of them stand or fall on the
+        # same rows.
         needed = list(features) + [target] + [
-            c for c in architecture.needs_columns() if c in frame.columns]
+            c for c in (score_columns if score_columns is not None
+                        else architecture.needs_columns())
+            if c in frame.columns]
         history = history.dropna(subset=[c for c in needed if c in history])
         if len(history) < 50:
             continue

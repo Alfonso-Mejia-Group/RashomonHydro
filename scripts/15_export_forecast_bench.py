@@ -241,6 +241,11 @@ def _row(card, arch, features: list) -> dict:
     }
 
 
+#: Columns every scored row must carry, set once in main() to the union across
+#: all architectures so the comparison rests on identical evidence.
+SCORE_COLUMNS: list = []
+
+
 def _score_into(row: dict, series: dict, idx: int, arch, frame, features,
                 windows: dict, ref_fn, args) -> None:
     """Backtest `arch` over each window, writing scores and plot traces."""
@@ -249,7 +254,8 @@ def _score_into(row: dict, series: dict, idx: int, arch, frame, features,
             continue
         res = F.backtest(arch, frame, features, origins,
                          train_window_hours=TRAIN_WINDOW_HOURS,
-                         refit_every=REFIT_EVERY)
+                         refit_every=REFIT_EVERY,
+                         score_columns=SCORE_COLUMNS)
         m = score_backtest(res, ref_fn)
         prefix = "" if win == "select" else "holdout_"
         for k, v in m.items():
@@ -376,6 +382,22 @@ def main() -> int:
     train_ref = frame[frame.analysis_time < SELECT_START]
     ref_fn = climatology(train_ref, cfg.TARGET)
 
+    # Every architecture is scored on the SAME rows. The union of what any of
+    # them needs becomes what all of them need, so a candidate cannot gain an
+    # easier evaluation set by requiring less. See backtest's note.
+    probe_cards = chosen or list(cards.values())
+    score_columns = sorted({
+        c
+        for card in probe_cards[:1]
+        for a in F.comparison_set(card.factory, max_lead=cfg.FORECAST_HORIZON_HOURS)
+        for c in a.needs_columns()
+    } | set(F.Persistence().needs_columns())
+      | set(F.DampedPersistence().needs_columns()))
+    global SCORE_COLUMNS
+    SCORE_COLUMNS = score_columns
+    print(f"scored rows require: {score_columns or '(forcing + target only)'}",
+          flush=True)
+
     candidates, series, skipped = [], {}, []
     idx = -1
 
@@ -479,6 +501,8 @@ def main() -> int:
 
     bench = json.loads(BENCH.read_text(encoding="utf8"))
     bench["uses"]["forecast"] = {"candidates": candidates, "problems": {}}
+    from guntersville import provenance as _pv
+    bench["forecast_provenance"] = _pv.stamp(seed=0)
     bench["forecast_windows"] = {
         "interim": False,
         "reason": ("the bench's own partitions, both fully populated. August "
