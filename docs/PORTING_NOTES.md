@@ -2076,11 +2076,12 @@ the comparison. Clamped to the training range widened by half, it scores 1.933.
 
 ## 29. Results on the bench's own selection window (2026-10-11)
 
-> **Superseded by section 31.** The hold-out here is an improvised split at
+> **Superseded by sections 31 and 32.** The hold-out here is an improvised split at
 > 2023-11-15, made because the bench's real test window held no GFS cycles at
 > the time. It is two months of winter, when the reservoir is thermally stable,
 > and it flatters every candidate: the winner's margin over persistence is 2.7x
-> here and 1.33x on the real seven-month window. Do not cite these figures.
+> here and 1.33x on the real seven-month window -- and section 32 shows even
+> that is not separable from noise. Do not cite these figures.
 
 First forecast numbers using the bench's real `select_start`, a full-span origin
 sample, and a climatology that does not collapse in summer.
@@ -2252,6 +2253,10 @@ winter when the reservoir is thermally stable; the earlier number was an easy
 window flattering every candidate. And a sixth of the new window's verifying
 evidence is missing (below).
 
+> **Qualified by section 32.** The six percent below is not distinguishable
+> from noise: the paired interval is [-0.307, +0.183] and the effective sample
+> size is 18, not 240.
+
 The honest reading of the forecast half is therefore that a single recursive
 model beats a zero-parameter baseline by about six percent, and that every
 direct architecture loses to that baseline outright -- `single+anchor` at 1.953
@@ -2319,3 +2324,93 @@ Nothing broke, because nothing read it. That is what made it a trap rather than
 a bug, and it is the second time in this project that position-keyed data has
 silently desynchronised from its labels; the first was the trace lookup of
 section 26's neighbourhood. The block is gone.
+
+---
+
+## 32. The leading forecast model cannot be shown to beat a zero-parameter baseline (2026-10-19)
+
+Section 31 reports `Huber/autoregressive` at 1.274 hold-out RMSE against damped
+persistence at 1.354 -- an edge of 0.080, about six percent, over a reference
+that fits nothing. Whether that edge is real is the question the whole forecast
+half turns on, and ranking cannot answer it.
+
+### 32.1 The resampling unit is the finding
+
+`block_bootstrap` in `13_export_series.py` resamples contiguous rows of a
+calendar-time series. That is correct for the simulation half and wrong here,
+because a forecast record carries two nested correlations rather than one:
+
+    within an origin    128 leads of a single issued forecast, almost perfectly
+                        correlated -- one poor initial condition spoils the
+                        whole trajectory
+    between origins     sampled origins are ~26 h apart but each verifies over
+                        384 h, so neighbouring forecasts are scored against
+                        very nearly the same observations
+
+Resampling rows would ignore both. Resampling individual origins would respect
+the first and ignore the second. The comparison below therefore resamples
+**moving blocks of origins**, with the block length taken from the origin-level
+decorrelation time, and is paired throughout: both models see the same origins
+in every draw, so the shared weather cancels.
+
+    origin-level lag-1 autocorrelation   0.839
+    block length                         11 origins
+    origins scored by all models         193 of 240
+    EFFECTIVE SAMPLE SIZE                ~18
+
+Two hundred and forty issued forecasts spanning seven months carry about as
+much independent evidence as eighteen. That single number explains the result
+that follows, and it is a property of the record rather than of the method.
+
+### 32.2 Result
+
+Paired moving-block bootstrap, 4,000 draws:
+
+    comparison                                   dRMSE            95% CI   verdict
+    Huber/autoregressive vs DampedPersistence  -0.0437  [-0.307, +0.183]   NOT distinguishable
+    Huber/autoregressive vs Persistence        -0.3840  [-0.708, -0.058]   distinguishable
+    DampedPersistence    vs Persistence        -0.3404  [-0.555, -0.146]   distinguishable
+
+`P(autoregressive better than damped persistence) = 0.703` -- better than a coin
+flip, nowhere near decisive.
+
+Note that the paired delta (-0.0437) is not the difference of the two headline
+RMSEs (-0.080). The comparison is restricted to the 193 origins both models
+scored; damped persistence needs an anchor, and the August 2024 gage hole
+denies it one on 47 of the 240. Comparing aggregates computed over different
+origin sets would have overstated the gap by nearly a factor of two.
+
+### 32.3 What this means
+
+The record supports two claims and refuses a third.
+
+Supported: the anomaly decays, and modelling that decay matters. Both the
+recursive model and damped persistence beat flat persistence, with intervals
+clear of zero.
+
+Supported: the direct architectures do not work here. Every one of them --
+the whole MOS family the study is framed against -- loses outright to damped
+persistence, `single+anchor` at 1.953 against 1.354.
+
+Refused: that a fitted model beats the decay law. A single recursive model, the
+best of 62 candidates spanning twelve learners and eight architectures, cannot
+be distinguished from a baseline with no parameters, no training, no retraining
+and no inputs beyond the observation at issue time.
+
+That is a sharper Rashomon result than "a simple model suffices", and a less
+comfortable one. The Rashomon set at this level of data sparsity does not
+merely contain cheap models; it contains a model with no parameters at all, and
+seven months of hold-out cannot separate it from the best thing in the pool.
+
+### 32.4 On the figure this replaces
+
+Section 29 reported the winner beating persistence by 2.7x and treated that as
+the finding. That hold-out was two months of winter. The margin was a property
+of the window, and it did not survive either the move to the bench's own
+partitions (section 31, 1.33x) or this test of whether it is separable from
+noise at all.
+
+The sequence is worth recording as a methodological point rather than only a
+correction: an easy evaluation window and a large nominal sample size produced
+a confident wrong answer twice over, and only the effective sample size -- 18,
+against a nominal 240 -- revealed it.
