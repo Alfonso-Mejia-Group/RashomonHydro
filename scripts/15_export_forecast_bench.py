@@ -53,16 +53,17 @@ SERIES = ROOT / "dashboard" / "data" / "forecast_series.json"
 # those months. It is a gage outage, not an extraction gap, so it will not fill
 # in. A window spanning it leaves the sliding training window empty -- the first
 # attempt put select at 2022-10-01 and every backtest returned zero rows.
-# The bench's own select window, now that the GFS archive reaches it: 795
-# scorable origins run 2023-07-01 -> 2024-01-18.
+# The bench's OWN windows, both reachable since the GFS archive passed
+# 2024-08-30 (2026-10-16). These are the same partitions the simulation half
+# is scored on, so for the first time the two halves are comparable.
 #
-# TEST_START is NOT the bench's own (2024-02-01). The archive ends 2024-01-18,
-# so the real test window holds zero cycles and would need roughly seven more
-# months of extraction. Splitting the available span instead keeps the
-# fit -> rank -> hold-out discipline intact, but the forecast and simulation
-# halves are still measured on different periods and are not comparable.
+#   select  2023-07-01 -> 2024-01-31   860 scorable origins
+#   test    2024-02-01 -> 2024-09-14   866 scorable origins
+#
+# The test window ends where the bench ends it: the Taildeck gage steps
+# -2.2 degC around 2024-09-15 and stops being a usable reference (section 10).
 SELECT_START = pd.Timestamp("2023-07-01", tz="UTC")
-TEST_START = pd.Timestamp("2023-11-15", tz="UTC")
+TEST_START = pd.Timestamp("2024-02-01", tz="UTC")
 
 #: Training window and retraining cadence, from the search on 2026-10-02:
 #: 1536 h (4 horizons) was best for every architecture, by a wide margin.
@@ -181,6 +182,16 @@ class _PersistenceCard:
 
 
 _PERSISTENCE_CARD = _PersistenceCard()
+
+
+def _fmt(v) -> str:
+    """Format a score for the progress line, tolerating None.
+
+    A None here used to abort the whole sweep via a TypeError in the format
+    string -- six hours of work lost to a print. A metric that could not be
+    computed is a thing to report, not to crash on.
+    """
+    return "   n/a" if v is None else f"{v:6.3f}"
 
 
 def _row(card, arch, features: list) -> dict:
@@ -444,8 +455,7 @@ def main() -> int:
         series.setdefault(str(idx), {})["model_id"] = label
         candidates.append(prow)
         print(f"  {label + ' (baseline)':<40} select RMSE "
-              f"{prow.get('rmse', float('nan')):6.3f}   holdout "
-              f"{prow.get('holdout_rmse', float('nan')):6.3f}", flush=True)
+              f"{_fmt(prow.get('rmse'))}   holdout {_fmt(prow.get('holdout_rmse'))}", flush=True)
 
     for card in chosen:
         archs = F.comparison_set(card.factory, max_lead=cfg.FORECAST_HORIZON_HOURS)
@@ -464,20 +474,17 @@ def main() -> int:
             series.setdefault(str(idx), {})["model_id"] = row["model_id"]
             candidates.append(row)
             print(f"  {row['model_id']:<40} select RMSE "
-                  f"{row.get('rmse', float('nan')):6.3f}   holdout "
-                  f"{row.get('holdout_rmse', float('nan')):6.3f}", flush=True)
+                  f"{_fmt(row.get('rmse'))}   holdout {_fmt(row.get('holdout_rmse'))}", flush=True)
 
 
     bench = json.loads(BENCH.read_text(encoding="utf8"))
     bench["uses"]["forecast"] = {"candidates": candidates, "problems": {}}
     bench["forecast_windows"] = {
-        "interim": True,
-        "reason": ("select is the bench's own (2023-07-01); the hold-out is NOT "
-                   "-- the bench's test window starts 2024-02-01 and the GFS "
-                   "archive ends 2024-01-18, so it holds no cycles. The split "
-                   "at 2023-11-15 divides the available span instead, which "
-                   "keeps the hold-out honest but leaves the forecast and "
-                   "simulation halves measured on different periods"),
+        "interim": False,
+        "reason": ("the bench's own partitions, both fully populated. August "
+                   "2024 carries only 194 gage observations against ~744 for a "
+                   "full month, so origins issued from mid-July onward verify "
+                   "into that hole -- read `coverage`, not the origin count"),
         "select_start": SELECT_START.strftime("%Y-%m-%d"),
         "test_start": TEST_START.strftime("%Y-%m-%d"),
         "train_window_hours": TRAIN_WINDOW_HOURS,

@@ -92,6 +92,20 @@ class ForecastArchitecture:
     def predict(self, frame: pd.DataFrame, features: list[str]) -> np.ndarray:
         raise NotImplementedError
 
+    def needs_columns(self) -> list[str]:
+        """Frame columns this architecture cannot forecast without.
+
+        `backtest` already drops issued rows missing a predictor and counts
+        them, on the grounds that imputing the forcing would invent the signal
+        the model is being asked to use. The anchor is a predictor by the same
+        argument, and it was not covered: an origin with no gage reading at its
+        own issue time produced an all-NaN `_anchor`, whose mean is NaN, so the
+        `fillna(mean)` fallback filled nothing and the whole trajectory came
+        back NaN. 260 origins in this archive are like that -- 64 in 2024-08
+        alone -- and a single one is enough to turn an aggregate RMSE into nan.
+        """
+        return []
+
     def predict_sd(self, frame: pd.DataFrame, features: list[str]):
         """Posterior sd at each row, or None where the architecture has none.
 
@@ -568,6 +582,9 @@ class OriginAnchored(ForecastArchitecture):
                      .set_index("valid_time")[target])
         return frame["analysis_time"].map(at_origin)
 
+    def needs_columns(self):
+        return ["anchor_obs"]
+
     def fit(self, frame, features, target=cfg.TARGET):
         work = frame.copy()
         work["_anchor"] = self._anchor(work, target)
@@ -652,6 +669,9 @@ class Anchored(ForecastArchitecture):
             work["_anchor"] = work["analysis_time"].map(at_origin)
         work["_lead"] = work["lead_hour"].astype("float64")
         return work
+
+    def needs_columns(self):
+        return ["anchor_obs"]
 
     def _features(self, features):
         """Add ``_anchor``, and ``_lead`` only where the inner model lacks it.
@@ -791,6 +811,9 @@ class DampedPersistence(ForecastArchitecture):
         self.rho_ = None
         self.clim_ = None
 
+    def needs_columns(self):
+        return ["anchor_obs"]
+
     def fit(self, frame, features, target=cfg.TARGET):
         work = Anchored._add(frame, target)
         work = work.dropna(subset=["_anchor", target])
@@ -869,6 +892,9 @@ class Persistence(ForecastArchitecture):
         super().__init__(
             name=name, n_models=0,
             description="hold the issue-time observation flat; fits nothing")
+
+    def needs_columns(self):
+        return ["anchor_obs"]
 
     def fit(self, frame, features, target=cfg.TARGET):
         return self
@@ -989,7 +1015,8 @@ def backtest(
         # dropped; issued rows missing a predictor cannot be forecast at all and
         # are counted rather than quietly imputed, because imputing the forcing
         # would invent the very signal the model is being asked to use.
-        needed = list(features) + [target]
+        needed = list(features) + [target] + [
+            c for c in architecture.needs_columns() if c in frame.columns]
         history = history.dropna(subset=[c for c in needed if c in history])
         if len(history) < 50:
             continue
