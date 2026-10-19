@@ -63,8 +63,12 @@ for c in ranked:
     if arch is None:
         print(f"  {c['model_id']:<44} could not rebuild, skipped", flush=True)
         continue
+    # Same common row set the sweep used, or the comparison reintroduces the
+    # very unevenness it is meant to measure.
     r = F.backtest(arch, frame, features, hold,
-                   train_window_hours=bm.TRAIN_WINDOW_HOURS, refit_every=bm.REFIT_EVERY)
+                   train_window_hours=bm.TRAIN_WINDOW_HOURS,
+                   refit_every=bm.REFIT_EVERY,
+                   score_columns=["anchor_obs"])
     r = r[np.isfinite(r.error)]
     errs[c["model_id"]] = {t: e for t, e in r.groupby("origin").error
                            .apply(lambda s: s.to_numpy()).items()}

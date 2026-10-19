@@ -25,7 +25,13 @@ def _git(*args: str) -> str | None:
         out = subprocess.run(
             ["git", *args], cwd=Path(__file__).resolve().parents[2],
             capture_output=True, text=True, timeout=10)
-        return out.stdout.strip() or None if out.returncode == 0 else None
+        if out.returncode != 0:
+            return None
+        # NOT `or None`: `git status --porcelain` returns an EMPTY string for a
+        # clean tree, which that idiom would turn into None -- indistinguishable
+        # from "could not determine". A clean tree is a fact worth recording,
+        # and the ambiguity is exactly what the dirty flag exists to avoid.
+        return out.stdout.strip()
     except Exception:
         return None
 
@@ -38,7 +44,7 @@ def stamp(seed: int | None = None) -> dict:
     four files were modified is worse than no stamp, because it looks precise.
     """
     head = _git("rev-parse", "HEAD")
-    status = _git("status", "--porcelain")
+    status = _git("status", "--porcelain")   # "" = clean, None = unknown
     versions = {}
     for name in _WATCHED:
         try:
