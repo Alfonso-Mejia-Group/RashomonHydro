@@ -2076,6 +2076,12 @@ the comparison. Clamped to the training range widened by half, it scores 1.933.
 
 ## 29. Results on the bench's own selection window (2026-10-11)
 
+> **Superseded by section 31.** The hold-out here is an improvised split at
+> 2023-11-15, made because the bench's real test window held no GFS cycles at
+> the time. It is two months of winter, when the reservoir is thermally stable,
+> and it flatters every candidate: the winner's margin over persistence is 2.7x
+> here and 1.33x on the real seven-month window. Do not cite these figures.
+
 First forecast numbers using the bench's real `select_start`, a full-span origin
 sample, and a climatology that does not collapse in summer.
 
@@ -2196,3 +2202,120 @@ export kept the **stale** traces and silently discarded the new ones. On a fresh
 sweep every index is new and it behaves like assignment, so the defect is
 unreachable except when patching -- which is exactly what verification does. It
 presented as the exporter having failed to write `sd` at all.
+
+---
+
+## 31. The forecast half on the bench's own windows (2026-10-16)
+
+The GFS extraction completed on 2026-10-18: 5,824 of 5,844 cycles across
+2021-01-01 to 2024-12-31 carrying all three variables, 99.7%, with the twenty
+absentees concentrated in early 2021 where the runs survive only on RDA. The
+practical milestone came two days earlier, when the archive passed 2024-08-30
+and the bench's own test window became reachable for the first time.
+
+    select   2023-07-01 -> 2024-01-31    860 scorable origins, 240 sampled
+    test     2024-02-01 -> 2024-09-14    866 scorable origins, 240 sampled
+    interim  False
+
+The test window ends where the bench ends it, at the gage drift of section 10,
+not where the data runs out. Both halves of the bench are now measured on the
+same partitions, so a cross-half statement is supportable for the first time.
+
+### 31.1 Results
+
+    architecture              best holdout   via          models
+    autoregressive                   1.274   Huber             1
+    damped-persistence               1.354   --                0
+    persistence                      1.694   --                0
+    single+anchor                    1.953   Huber             1
+    lead-as-feature+anchor           1.956   Huber             1
+    per-lead-band-24h+anchor         2.448   ElasticNet       16
+    per-lead-band-6h+anchor          2.448   ElasticNet       64
+    autoregressive-ss0.5             2.949   Huber             1
+    autoregressive-ss0               4.825   PCR               1
+
+Every structural finding from the interim windows survives: recursive wins,
+accuracy degrades as the number of fitted objects grows, the linear learners
+take every top place, and scheduled sampling loses to plain teacher forcing.
+Holding across three different window choices is about as much robustness as
+this record can offer.
+
+### 31.2 The margins collapse, and that is the result
+
+On the improvised 2023-11-15 split the winner beat persistence 2.7x. Here it is
+**1.33x**, and damped persistence -- which fits nothing -- sits 0.08 RMSE behind
+the best fitted model in a pool of 62.
+
+Two causes pulling the same way. The real test window is seven months spanning
+spring warming and the whole summer, where the improvised one was two months of
+winter when the reservoir is thermally stable; the earlier number was an easy
+window flattering every candidate. And a sixth of the new window's verifying
+evidence is missing (below).
+
+The honest reading of the forecast half is therefore that a single recursive
+model beats a zero-parameter baseline by about six percent, and that every
+direct architecture loses to that baseline outright -- `single+anchor` at 1.953
+is beaten by both persistence and damped persistence. For a thesis arguing that
+a simple model suffices under data sparsity this is a stronger result than the
+2.7x, and a less comfortable one: it puts the fitted models' case much closer to
+the line than the interim numbers implied.
+
+### 31.3 What the 384-model design did NOT show
+
+`per-lead-band-1h+anchor` was skipped for **all twelve learners** by the cost
+guard and has no result on these windows. The monotonic degradation reported
+above therefore runs 1 -> 16 -> 64 fitted objects, not 1 -> 384. The earlier
+sections' 384-model figures stand on the interim windows only, and any claim
+about that design on the bench's own partitions is currently unsupported.
+
+### 31.4 Coverage: a sixth of the hold-out is not there
+
+    coverage   select  0.988 .. 0.992
+               holdout 0.839 .. 0.915
+
+August 2024 carries 194 gage observations against roughly 744 for a full month.
+Forecast origins need a continuous 384-hour verifying trace, so every origin
+issued from about mid-July onward lands its tail in that hole. The 240 hold-out
+origins are real; roughly a sixth of the evidence behind them is not. The
+aggregate RMSEs above do not weight for that, and the figure travels in the
+export and on the chips so it cannot be lost.
+
+### 31.5 The defect that killed the first attempt
+
+`backtest` drops issued rows missing a predictor and counts them, deliberately,
+because imputing the forcing would invent the signal the model is being asked to
+use. The anchor was not covered by that rule although it is a predictor by the
+same argument.
+
+An origin with no gage reading at its own issue time produced an all-NaN
+`_anchor`. The fallback, `fillna(work["_anchor"].mean())`, takes the mean of an
+all-NaN slice -- which is NaN -- so it filled nothing and the whole trajectory
+came back NaN. One such origin is enough to turn an aggregate RMSE into `nan`.
+
+**260 origins in this archive are like that**, 64 of them in 2024-08 and 37 in
+2024-07, plus the older 2022-11 and 2023-01 gage holes. It had never surfaced
+because every earlier window sat clear of them; moving to the real test window
+walked into the worst concentration in the record.
+
+Architectures now declare `needs_columns()` and `backtest` honours it, so those
+origins are dropped and counted rather than poisoning the mean. A twelve-origin
+reproduction passed cleanly and concealed the fault; it took the full 240-origin
+set to expose it, which is worth remembering when sizing a check.
+
+The run also died inside a `print`: a `TypeError` formatting a `None` score
+discarded five hours of work over a progress line. Scores that cannot be
+computed are now rendered `n/a`.
+
+### 31.6 A dead block that had gone stale
+
+`13_export_series.py` emitted a forecast block into `series.json`. Nothing read
+it -- `renderSeries` is never reached for the forecast use, which routes to
+`renderLeadPlot` and `forecast_series.json` -- and it was keyed by position, so
+when this sweep changed the skipped set the indices shifted under it: position
+13 held `Ridge/per-lead-band-1h+anchor` while the bench held
+`Ridge/autoregressive`. Six of fourteen entries disagreed.
+
+Nothing broke, because nothing read it. That is what made it a trap rather than
+a bug, and it is the second time in this project that position-keyed data has
+silently desynchronised from its labels; the first was the trace lookup of
+section 26's neighbourhood. The block is gone.
