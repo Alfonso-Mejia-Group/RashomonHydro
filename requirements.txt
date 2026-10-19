@@ -1,0 +1,19 @@
+# Guntersville water-temperature project -- pinned runtime dependencies.
+#
+# Written from installed package metadata, NOT `pip freeze`. This
+# environment is conda-based, and pip freeze reports conda packages as
+#     numpy @ file:///C:/b/abs_c1ywpu18ar/croot/numpy_and_numpy_base_.../work
+# which is a build path on the packager's machine and installs nowhere.
+#
+# python 3.12.3
+
+numpy==1.26.4
+pandas==2.2.2
+scikit-learn==1.5.1
+scipy==1.13.1
+matplotlib==3.9.2
+pyarrow==19.0.0
+xarray==2025.4.0
+cfgrib==0.9.15.0
+herbie-data==2025.7.0
+python-docx==1.2.0

@@ -86,6 +86,31 @@ def build_candidates(raw, inventory, model_use):
     library = {c.name: c for c in repo.build_repository(include_flexible=True)}
 
     rows, ceilings = [], {}
+
+    # Every candidate is scored on the SAME dates, whatever its transformation.
+    #
+    # The partitions below are cut from the POST-MA frame, so the moving average
+    # decides which rows survive: a 336-hour window needs more of its span
+    # present than a 72-hour one and drops more rows near every gap. Measured on
+    # the bench's own test window that is 4,169 rows at ma=336 right against
+    # 4,480 at ma=72 centre -- a 7.5% spread, concentrated exactly where the
+    # record is patchy and therefore where prediction is hardest. Candidates
+    # ranked against each other on different evidence are not ranked at all.
+    #
+    # So: take the intersection across every (ma, align) first, and score
+    # everyone on it. The cost is the rows only a short window could reach,
+    # which is the right thing to give up -- it is a cost of the comparison, not
+    # of any one candidate.
+    common_dates = None
+    for ma, align in product(MA_WINDOWS, aligns):
+        f = feat.add_ma_columns(raw, ma, align=align,
+                                source_cols=cfg.MA_SOURCE_COLS)
+        fc = [c for c in f.columns if c != cfg.TARGET]
+        d = set(f.dropna(subset=fc)["date"])
+        common_dates = d if common_dates is None else (common_dates & d)
+    print(f"  common evaluable dates across all transformations: "
+          f"{len(common_dates):,}", flush=True)
+
     for ma, align in product(MA_WINDOWS, aligns):
         frame = feat.add_ma_columns(raw, ma, align=align,
                                     source_cols=cfg.MA_SOURCE_COLS)
@@ -95,7 +120,8 @@ def build_candidates(raw, inventory, model_use):
         # present for them. Those rows cannot be scored, but they can be
         # predicted, and 13_export_series.py plots them.
         feature_cols = [c for c in frame.columns if c != cfg.TARGET]
-        frame = frame.dropna(subset=feature_cols).reset_index(drop=True)
+        frame = frame.dropna(subset=feature_cols)
+        frame = frame[frame["date"].isin(common_dates)].reset_index(drop=True)
 
         # Fitting and scoring need an observed target, so both run on the
         # subset that has one. The partitions below are therefore unchanged in
@@ -291,6 +317,7 @@ def main() -> None:
             "select_end": TEST_START.strftime("%Y-%m-%d"),
             "test_start": TEST_START.strftime("%Y-%m-%d"),
             "test_end": TEST_END.strftime("%Y-%m-%d"),
+            "common_rows": True,
             # Ranking happens on select; test is read once, afterwards.
             "ranked_on": "select",
             "reported_on": "test",
@@ -301,6 +328,7 @@ def main() -> None:
              "description": m.description}
             for m in tx.METRICS
         ],
+        "provenance": __import__("guntersville.provenance", fromlist=["x"]).stamp(seed=0),
         "uses": {},
     }
 

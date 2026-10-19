@@ -11,7 +11,14 @@
     use: "simulation",
     out: "deterministic",
     chart: "ternary",
-    window: "holdout",
+    // Opens on the SELECTION window. The ranking never reads a holdout score
+    // -- 20-ranking.js has no reference to one -- so the fit/select/report
+    // discipline holds in the pipeline. But the panel used to open on the
+    // hold-out, which put per-forecast hold-out error on the chips before
+    // anything was clicked, and a reader can slide the weights while watching
+    // it. That is selection on the test set by eye. Viewing the hold-out is
+    // still one click away; it is now a deliberate act rather than the default.
+    window: "select",
     origin: 0,       // the honest window, so it is what opens
     traces: null,            // null = follow the ranking; a Set = explicit picks
     axis: { accuracy: 1, maintainability: 1, interpretability: 1 },
