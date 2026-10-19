@@ -415,6 +415,16 @@
   }
   tbody tr.baseline-row td:first-child { font-style: italic; }
 
+  /* "tied with leader" -- the record cannot separate this candidate from the
+     top one. Deliberately as prominent as the rank it qualifies. */
+  .tag-tied {
+    display: inline-block; margin-left: 6px; padding: 0 5px;
+    border: 1px solid var(--warn); border-radius: 3px;
+    font-family: var(--mono); font-size: 10px; line-height: 15px;
+    color: var(--warn); white-space: nowrap;
+  }
+  .tag-leader { border-color: var(--accent); color: var(--accent-ink); }
+
   /* The non-family part of a candidate label: present for identification,
      but it should not compete with the family name for attention. */
   .lbl-rest { color: var(--ink-3); font-family: var(--mono); font-size: 11px; }

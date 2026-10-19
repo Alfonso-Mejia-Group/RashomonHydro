@@ -1,0 +1,121 @@
+"""Mark which forecast candidates are distinguishable from the leader.
+
+Paired moving-block bootstrap over ORIGINS (see PORTING_NOTES 32). Computed for
+the top N by hold-out RMSE; below that the gap is large enough that the question
+does not arise, and claiming a verdict for a comparison never run would be
+worse than leaving it blank.
+"""
+import importlib.util, json, sys, warnings
+sys.path.insert(0, "src")
+warnings.filterwarnings("ignore")
+import numpy as np, pandas as pd
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("bench", "scripts/15_export_forecast_bench.py")
+bm = importlib.util.module_from_spec(spec); spec.loader.exec_module(bm)
+from guntersville import gfs as g, forecast as F, config as cfg
+from guntersville.repository import build_repository
+
+TOP_N = 20
+DRAWS = 4000
+SEED = 0
+
+BENCH = Path("dashboard/data/bench.json")
+b = json.loads(BENCH.read_text(encoding="utf8"))
+cands = b["uses"]["forecast"]["candidates"]
+
+frame = g.lead_resolved_frame()
+features = [c for c in ("TA", "TD", "RW") if c in frame.columns]
+o = pd.DatetimeIndex(sorted(frame.analysis_time.unique()))
+ok = o[(o >= frame.valid_time.min() + pd.Timedelta(hours=cfg.FORECAST_WARMUP_HOURS))
+       & (o <= frame.valid_time.max() - pd.Timedelta(hours=cfg.FORECAST_HORIZON_HOURS))
+       & (o.tz_convert("UTC").hour % cfg.FORECAST_ISSUE_INTERVAL_HOURS == 0)]
+cap = lambda x, n: x if len(x) <= n else [x[int(i * len(x) / n)] for i in range(n)]
+hold = cap([t for t in ok if t >= bm.TEST_START], 240)
+ref_fn = bm.climatology(frame[frame.analysis_time < bm.SELECT_START], cfg.TARGET)
+
+cards = {c.name: c for c in build_repository()}
+
+
+def build(cand):
+    """Reconstruct the architecture for a candidate row."""
+    arch_name, learner = cand["architecture"], cand["learner"]
+    if arch_name == "persistence":
+        return F.Persistence()
+    if arch_name == "damped-persistence":
+        return F.DampedPersistence(climatology=ref_fn)
+    card = cards.get(learner)
+    if card is None:
+        return None
+    for a in F.comparison_set(card.factory, max_lead=cfg.FORECAST_HORIZON_HOURS):
+        if a.name == arch_name:
+            return a
+    return None
+
+
+ranked = sorted([c for c in cands if c.get("holdout_rmse") is not None],
+                key=lambda c: c["holdout_rmse"])[:TOP_N]
+print(f"re-scoring {len(ranked)} candidates on {len(hold)} hold-out origins\n", flush=True)
+
+errs = {}
+for c in ranked:
+    arch = build(c)
+    if arch is None:
+        print(f"  {c['model_id']:<44} could not rebuild, skipped", flush=True)
+        continue
+    r = F.backtest(arch, frame, features, hold,
+                   train_window_hours=bm.TRAIN_WINDOW_HOURS, refit_every=bm.REFIT_EVERY)
+    r = r[np.isfinite(r.error)]
+    errs[c["model_id"]] = {t: e for t, e in r.groupby("origin").error
+                           .apply(lambda s: s.to_numpy()).items()}
+    print(f"  {c['model_id']:<44} RMSE {np.sqrt(np.mean(r.error**2)):.4f}"
+          f"  origins {len(errs[c['model_id']])}", flush=True)
+
+leader = ranked[0]["model_id"]
+rng = np.random.default_rng(SEED)
+out = {}
+for mid, e in errs.items():
+    if mid == leader:
+        out[mid] = {"is_leader": True}
+        continue
+    common = sorted(set(errs[leader]) & set(e))
+    if len(common) < 40:
+        out[mid] = {"n_origins": len(common), "note": "too few shared origins"}
+        continue
+    A = [errs[leader][t] for t in common]
+    Bb = [e[t] for t in common]
+    per = np.array([np.sqrt(np.mean(x ** 2)) for x in A])
+    a1 = float(np.corrcoef(per[:-1], per[1:])[0, 1]) if len(per) > 2 else 0.0
+    tau = -1.0 / np.log(abs(a1)) if 0 < abs(a1) < 1 else 1.0
+    blk = int(max(1, min(len(common) // 4, round(2 * tau))))
+    n, nb = len(common), int(np.ceil(len(common) / max(1, blk)))
+    d = np.empty(DRAWS)
+    for i in range(DRAWS):
+        st = rng.integers(0, n - blk + 1, nb)
+        idx = np.concatenate([np.arange(s, s + blk) for s in st])[:n]
+        d[i] = (np.sqrt(np.mean(np.concatenate([Bb[j] for j in idx]) ** 2))
+                - np.sqrt(np.mean(np.concatenate([A[j] for j in idx]) ** 2)))
+    lo, hi = np.percentile(d, [2.5, 97.5])
+    out[mid] = {"delta_vs_leader": round(float(np.mean(d)), 4),
+                "ci_lo": round(float(lo), 4), "ci_hi": round(float(hi), 4),
+                "distinguishable": bool((lo > 0) == (hi > 0)),
+                "n_origins": n, "block_origins": blk,
+                "effective_n": round(n / max(1, blk), 1)}
+
+for c in cands:
+    c["vs_leader"] = out.get(c["model_id"])
+b["forecast_windows"]["leader"] = leader
+b["forecast_windows"]["distinguishability_top_n"] = TOP_N
+BENCH.write_text(json.dumps(b, indent=1, ensure_ascii=False), encoding="utf8")
+
+print(f"\nleader: {leader}\n")
+print(f"{'candidate':<44}{'delta':>8}{'95% CI':>20}  verdict")
+for c in ranked[1:]:
+    v = out.get(c["model_id"])
+    if not v or "distinguishable" not in v:
+        continue
+    print(f"{c['model_id']:<44}{v['delta_vs_leader']:>8.3f}"
+          f"  [{v['ci_lo']:>6.3f},{v['ci_hi']:>7.3f}]  "
+          f"{'worse than leader' if v['distinguishable'] else 'INDISTINGUISHABLE'}")
+nd = sum(1 for v in out.values() if v and v.get("distinguishable") is False)
+print(f"\n{nd} of {len(errs)-1} compared candidates are indistinguishable from the leader")

@@ -40,6 +40,12 @@
 
       let cell = B.candidateLabelHTML(r.c);
       if (B.isBaseline(r.c)) cell += " <span class='tag-base'>baseline</span>";
+      const verdict = B.leaderVerdict(r.c);
+      if (verdict) {
+        cell += " <span class='tag-tied tag-" + verdict.kind + "'"
+             + (verdict.title ? " title='" + B.esc(verdict.title) + "'" : "")
+             + ">" + verdict.text + "</span>";
+      }
 
       // A plotted row is marked in its TRACE's colour, not a generic
       // highlight. The table sits well below the plot, so "which of these is
