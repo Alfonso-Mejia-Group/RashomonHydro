@@ -198,7 +198,18 @@ def main() -> int:
     # alignment do not share a time index.
     frames_needed: dict = {}
 
-    for use in ("simulation", "forecast"):
+    # Simulation only. Forecast traces are lead-resolved and are written by
+    # 15_export_forecast_bench.py into forecast_series.json, which is what the
+    # lead plot reads; renderSeries is never reached for the forecast use.
+    #
+    # The forecast block this loop used to emit here was therefore dead data --
+    # and worse than dead. It is keyed by position, so when a later sweep
+    # changed the skipped set the indices shifted under it: position 13 held
+    # Ridge/per-lead-band-1h+anchor while the bench had Ridge/autoregressive.
+    # Nothing read it, so nothing broke, which is exactly what made it a trap.
+    # It also crashed this script outright, because resolving feature-set
+    # columns for "gfs_forcing" has no meaning on the simulation side.
+    for use in ("simulation",):
         candidates = bench["uses"][use]["candidates"]
         winners = possible_top(candidates, use, args.grid, args.top)
         print(f"{use}: {len(winners)} of {len(candidates)} candidates reach "
