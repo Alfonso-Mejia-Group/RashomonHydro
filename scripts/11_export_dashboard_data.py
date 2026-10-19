@@ -136,8 +136,18 @@ def build_candidates(raw, inventory, model_use):
         tr = scored[scored.date < SELECT_START - gap]
         se = scored[(scored.date >= SELECT_START) & (scored.date < TEST_START - gap)]
         te = scored[(scored.date >= TEST_START) & (scored.date < TEST_END)]
-        if min(len(tr), len(se), len(te)) < 500:
+        # Gate on the partitions used to BUILD a candidate, never on the one
+        # used to report it. Including `te` here let the size of the test set
+        # decide which configurations entered the pool at all -- a weak channel,
+        # since only a count crosses, but the test partition should have no say
+        # in what gets built. If a configuration is viable to fit and rank, it
+        # is scored, and a thin test set is reported rather than silently
+        # removing the candidate.
+        if min(len(tr), len(se)) < 500:
             continue
+        if len(te) < 500:
+            print(f"    NOTE ma={ma} {align}: only {len(te)} test rows",
+                  flush=True)
 
         for fs in FEATURE_SETS:
             cols = feat.feature_set_columns(frame, fs)

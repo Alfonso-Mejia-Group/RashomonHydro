@@ -270,6 +270,28 @@ def _score_into(row: dict, series: dict, idx: int, arch, frame, features,
               .groupby("l").error.apply(lambda e: float(np.sqrt(np.mean(e ** 2)))))
         row[prefix + "rmse_by_lead"] = {int(k): round(v, 4) for k, v in by.items()}
 
+        # A single pooled RMSE weights hour 3 and hour 384 alike, and the error
+        # grows roughly fivefold between them -- so the scalar describes no lead
+        # in particular. Bands give the shape without requiring the reader to
+        # open the per-lead series.
+        BANDS = ((0, 24), (24, 72), (72, 168), (168, 384))
+        band = {}
+        for lo_h, hi_h in BANDS:
+            g_ = res[(res.lead_hour > lo_h) & (res.lead_hour <= hi_h)]
+            if len(g_):
+                band[f"{lo_h}-{hi_h}h"] = round(
+                    float(np.sqrt(np.mean(g_.error ** 2))), 4)
+        row[prefix + "rmse_by_band"] = band
+
+        # Coverage per lead, because it is not uniform: an origin issued in
+        # mid-July verifies into the August gage hole at long lead while its
+        # short leads land in July and survive. A single coverage figure hides
+        # that the evidence thins with lead.
+        full = (res.origin.nunique() or 1)
+        cov_lead = (res.groupby("lead_hour").origin.nunique() / full)
+        row[prefix + "coverage_by_lead"] = {
+            int(k): round(float(v), 3) for k, v in cov_lead.items()}
+
         # MEASURED coverage of the nominal 95% band. Reported rather than
         # assumed: the GP's latent posterior has run as wide as 20 degC against
         # a sub-degree RMSE on this data, so a band labelled "95%" would be
