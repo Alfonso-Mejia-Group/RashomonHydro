@@ -110,7 +110,7 @@
     const at = src => (src ? src.find(t => t.origin === originKey) || null : null);
 
     const H = B.FCSERIES.horizon_hours || 384;
-    const W = 900, HT = 380, m = { t: 14, r: 14, b: 44, l: 54 };
+    const W = 900, HT = 400, m = { t: 14, r: 14, b: 64, l: 54 };
     const iw = W - m.l - m.r, ih = HT - m.t - m.b;
 
     let lo = Infinity, hi = -Infinity;
@@ -166,6 +166,33 @@
       t.textContent = d === 0 ? "0" : "d" + d;
       svg.appendChild(t);
     }
+    // Coverage ribbon: where along the horizon the verifying record actually
+    // exists. Coverage is NOT uniform -- an origin issued in mid-July has its
+    // short leads land in July and survive while its long leads fall in the
+    // August gage hole -- so a single coverage figure for the window hides
+    // which part of the curve is thinly evidenced. Drawn under the axis so it
+    // reads as a property of the lead, not of a candidate.
+    const covByLead = (shown[0] && shown[0].row.c[
+      (win === "holdout" ? "holdout_" : "") + "coverage_by_lead"]) || null;
+    if (covByLead) {
+      const leads = Object.keys(covByLead).map(Number).sort((a, b) => a - b);
+      const ry = m.t + ih + 24, rh = 5;
+      leads.forEach((L, i) => {
+        const x0 = X(L), x1 = X(i + 1 < leads.length ? leads[i + 1] : L + 3);
+        const c = covByLead[L];
+        svg.appendChild(el("rect", {
+          x: x0.toFixed(1), y: ry, width: Math.max(0.6, x1 - x0).toFixed(1),
+          height: rh, fill: "var(--ink-3)",
+          "fill-opacity": (0.10 + 0.70 * (1 - c)).toFixed(2)
+        }));
+      });
+      const worst = Math.min.apply(null, leads.map(L => covByLead[L]));
+      const cl = el("text", { x: m.l, y: ry + rh + 11, class: "ax-label" });
+      cl.textContent = "verifying coverage — darker is thinner (min "
+        + Math.round(worst * 100) + "%)";
+      svg.appendChild(cl);
+    }
+
     const xt = el("text", { x: m.l + iw / 2, y: HT - 10, "text-anchor": "middle", class: "ax-title" });
     xt.textContent = "LEAD TIME  →  " + H + " h";
     svg.appendChild(xt);
@@ -249,6 +276,16 @@
       const btn = B.el("button", "chip" + (on ? " on" : "") + (c.traces ? "" : " disabled"));
       btn.type = "button"; btn.dataset.idx = c.idx;
       if (!c.traces) btn.title = "No exported forecast for this candidate in this window.";
+      else {
+        // A pooled RMSE weights hour 3 and hour 384 alike while the error grows
+        // roughly fivefold between them, so the scalar on the chip describes no
+        // lead in particular. The bands say what it is hiding.
+        const bands = c.row.c[(win === "holdout" ? "holdout_" : "") + "rmse_by_band"];
+        if (bands) {
+          btn.title = "RMSE by lead band — "
+            + Object.keys(bands).map(k => k + ": " + bands[k]).join("   ");
+        }
+      }
       const sw = B.el("span", "swatch");
       sw.style.background = B.traceColour(c.row.c.family, c.rank - 1);
       btn.appendChild(sw);
