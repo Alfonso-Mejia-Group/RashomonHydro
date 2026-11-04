@@ -1,4 +1,4 @@
-$Project = "C:\Users\nathan.barber\Documents\Projects\Guntersville Temperature Prediction"
+$Project = Split-Path $PSScriptRoot -Parent  # repo root (this script lives in scripts\)
 $Python  = "C:\Users\nathan.barber\AppData\Local\anaconda3\python.exe"
 $LogDir  = Join-Path $Project "logs"
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null

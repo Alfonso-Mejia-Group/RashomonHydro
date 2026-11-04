@@ -10,7 +10,7 @@
 
 $ErrorActionPreference = "Stop"
 
-$Project  = "C:\Users\nathan.barber\Documents\Projects\Guntersville Temperature Prediction"
+$Project  = Split-Path $PSScriptRoot -Parent  # repo root (this script lives in scripts\)
 $Script   = Join-Path $Project "scripts\run_gfs_pass.ps1"
 $TaskName = "GuntersvilleGFSPull"
 

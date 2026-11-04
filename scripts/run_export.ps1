@@ -4,7 +4,7 @@
 # after printing only its first header -- no traceback, no Windows error event,
 # 16 GB of RAM free. A detached process with its own console survives, which is
 # the same reason the GFS supervisor is launched this way.
-$Project = "C:\Users\nathan.barber\Documents\Projects\Guntersville Temperature Prediction"
+$Project = Split-Path $PSScriptRoot -Parent  # repo root (this script lives in scripts\)
 $Python  = "C:\Users\nathan.barber\AppData\Local\anaconda3\python.exe"
 $LogDir  = Join-Path $Project "logs"
 

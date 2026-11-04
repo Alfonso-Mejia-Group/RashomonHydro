@@ -9,7 +9,7 @@ import copy
 import docx
 from docx.shared import Pt, RGBColor
 
-_ROOT = Path("C:/Users/nathan.barber/Documents/Projects/Guntersville Temperature Prediction")
+_ROOT = Path(__file__).resolve().parents[1]  # repo root (this script lives in scripts/)
 SRC = _ROOT / "model-info-sheet-template.docx"
 OUT = _ROOT / "docs" / "model_info_sheet.docx"
 
