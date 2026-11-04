@@ -1,7 +1,7 @@
 # Detached launcher for the series export. Harness-backgrounded python runs of
 # these long scripts have died silently after their first header; a detached
 # process with its own console does not.
-$Project = "~\Documents\Projects\Guntersville Temperature Prediction"
+$Project = Split-Path $PSScriptRoot -Parent  # repo root (this script lives in scripts\)
 $Python  = "~\AppData\Local\anaconda3\python.exe"
 $LogDir  = Join-Path $Project "logs"
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null

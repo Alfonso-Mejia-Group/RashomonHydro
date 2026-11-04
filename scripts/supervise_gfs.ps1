@@ -16,7 +16,7 @@
 # take the machine -- which is what throttled the 2026-09-19 run to ~11% CPU
 # and zero output for three and a half hours.
 
-$Project = "~\Documents\Projects\Guntersville Temperature Prediction"
+$Project = Split-Path $PSScriptRoot -Parent  # repo root (this script lives in scripts\)
 $Pass    = Join-Path $Project "scripts\run_gfs_pass.ps1"
 $LogDir  = Join-Path $Project "logs"
 $Summary = Join-Path $LogDir "gfs_passes.log"

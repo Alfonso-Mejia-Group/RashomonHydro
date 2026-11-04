@@ -18,7 +18,7 @@
 # 2 workers x 4 threads = 8. Slower per cycle, but a cycle that completes beats
 # three that fail -- and every failure used to cost a 21-day ledger entry.
 
-$Project = "~\Documents\Projects\Guntersville Temperature Prediction"
+$Project = Split-Path $PSScriptRoot -Parent  # repo root (this script lives in scripts\)
 $Python  = "~\AppData\Local\anaconda3\python.exe"
 $LogDir  = Join-Path $Project "logs"
 $Lock    = Join-Path $LogDir "gfs_pass.lock"
