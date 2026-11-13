@@ -4,6 +4,22 @@ The interactive front end for the goal-directed selection framework: state what
 the model is for, weight what matters, see which pipeline wins and what it costs
 on the other axes.
 
+## The file to open
+
+    dashboard/dist/index.html
+
+Standalone -- it inlines its data, so it opens straight off disk with no server.
+It is NOT in version control (it is generated, 4 MB), so a fresh clone will not
+have one. Build it first:
+
+    python dashboard/build.py
+
+There used to be a second `dashboard/index.html` one level up, and it WAS in
+version control: a build committed at initialisation and never rebuilt, so a
+clone offered a stale page and hid the current one. It has been deleted, and
+.gitignore now keeps that path empty. If you are looking at a dashboard that
+seems to be missing recent work, check you are opening `dist/`.
+
 ## Why this is a source tree and not one file
 
 It used to be a single 540 KB `index.html` with the whole candidate ensemble
