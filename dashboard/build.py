@@ -62,10 +62,47 @@ def _js_sources() -> list[Path]:
     return files
 
 
+def _inline_fonts(css: str) -> str:
+    """Rewrite url("fonts/x.woff2") into a base64 data URI.
+
+    The stylesheet keeps RELATIVE font urls so the dev server at
+    src/index.html loads them straight from disk. dist/index.html has no disk
+    beside it -- it is one file, handed to someone else -- so the bytes have
+    to travel inside it.
+
+    A missing face is fatal rather than skipped. The failure that prevents is
+    the quiet one: a page that renders, looks almost right, and reflows
+    because a weight fell back to system-ui with nothing said.
+    """
+    import base64
+    import re
+
+    def sub(m):
+        rel = m.group(1)
+        f = SRC / rel
+        if not f.exists():
+            raise SystemExit(
+                "build: %s is referenced by bench.css but is missing.\n"
+                "       Fonts live in dashboard/src/fonts/ and are checked in;\n"
+                "       restore it rather than dropping the @font-face rule." % f)
+        b64 = base64.b64encode(f.read_bytes()).decode("ascii")
+        return 'url("data:font/woff2;base64,%s") format("woff2")' % b64
+
+    pattern = r'url\("(fonts/[^"]+\.woff2)"\) format\("woff2"\)'
+    out, n = re.subn(pattern, sub, css)
+    if n == 0:
+        raise SystemExit(
+            "build: no @font-face url()s matched in bench.css.\n"
+            "       dist/index.html would carry no fonts and fall back to\n"
+            "       system-ui, reflowing the layout. Check the url() form.")
+    print("   embedded %d font faces" % n)
+    return out
+
+
 def build(fragment: bool = False) -> Path:
     nl = chr(10)
     html = (SRC / "index.html").read_text(encoding="utf8")
-    css = (SRC / "css" / "bench.css").read_text(encoding="utf8")
+    css = _inline_fonts((SRC / "css" / "bench.css").read_text(encoding="utf8"))
 
     # Validate rather than trust: a truncated write here would ship a page that
     # renders an empty bench with no error.
