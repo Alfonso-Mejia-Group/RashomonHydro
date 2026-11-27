@@ -4,6 +4,9 @@
 
   B.render = function render() {
     B.syncSegs();
+    // Idempotent, and cheap: the charts are torn down and rebuilt on every
+    // render, so the control has to be re-checked rather than attached once.
+    if (B.attachExportButtons) B.attachExportButtons();
     const { rows, metrics, aw, nExcluded, poolSize } = B.scoreAll();
     const ranked = rows.filter(r => r.eligible);
 
