@@ -1,15 +1,24 @@
 # Worked examples
 
-Two projects, one framework. Run either:
+Three projects, one framework. Run any of them:
 
 ```
 python framework/run_manifest.py framework/examples/building/building.yaml
 python framework/run_manifest.py framework/examples/guntersville.yaml
+
+python framework/examples/appliances/fetch_data.py        # 11.4 MB, once
+python framework/run_manifest.py framework/examples/appliances/appliances.yaml
 ```
 
-Neither command names a domain. `run_manifest.py` imports no example: it reads
-a manifest, resolves whatever adapter, metrics and reference that manifest
-names, and ranks what comes back.
+Check they all still hold together, in seconds and without fitting anything:
+
+```
+python framework/verify_examples.py
+```
+
+No command above names a domain. `run_manifest.py` imports no example: it
+reads a manifest, resolves whatever adapter, metrics and reference that
+manifest names, and ranks what comes back.
 
 ## Why there are two
 
@@ -17,25 +26,26 @@ The framework claims to be general. A manifest schema, three protocols and a
 plugin registry are claims. A repository that only ever runs on one reservoir
 is not evidence for them, and a reader is right to be unmoved.
 
-So the second example is built to differ in every way the framework says it
-does not care about:
+So the other two examples differ in every way the framework says it does not
+care about:
 
-| | `guntersville.yaml` | `building/building.yaml` |
-|---|---|---|
-| domain | reservoir water temperature | commercial building demand |
-| units | °C | kW |
-| timezone | `America/Chicago` | `America/New_York` |
-| **axis names** | accuracy / maintainability / **interpretability** | accuracy / **operating_cost** / **auditability** |
-| axis weights | 0.333 / 0.333 / 0.333 | 0.40 / 0.35 / 0.25 |
-| reference | hour-of-year climatology | same hour, last week |
-| a metric | all builtin | one resolved by **import path** |
-| adapter | wraps existing loaders | written against the protocol alone |
-| data | real, 4 years, 1 station | synthetic, 2 years, generated |
+| | `guntersville.yaml` | `building/building.yaml` | `appliances/appliances.yaml` |
+|---|---|---|---|
+| domain | reservoir water temperature | building demand | appliance energy use |
+| units | °C | kW | Wh |
+| timezone | `America/Chicago` | `America/New_York` | `Europe/Brussels` |
+| step | hourly | hourly | **10 minutes** |
+| **axis names** | accuracy / maintainability / interpretability | accuracy / **operating_cost** / **auditability** | accuracy / **sensor_burden** / **explainability** |
+| axis weights | .333 / .333 / .333 | .40 / .35 / .25 | .40 / .35 / .25 |
+| reference | hour-of-year climatology | same hour, last week | weekday-hour profile |
+| a metric | all builtin | one by **import path** | all builtin |
+| adapter | wraps existing loaders | protocol only | protocol only |
+| data | real, 4 years, ours | synthetic, generated | **real, public, someone else's** |
 
-The axis names matter most. If the three axes were really hardcoded to
-accuracy, maintainability and interpretability, the second manifest could not
-load — and the vocabulary a user brings is usually the first thing a framework
-takes away from them. Three slots is structural; the words are the user's.
+The axis names matter most. Three examples, three different vocabularies: if
+the axes were hardcoded anywhere, two of these manifests could not load. The
+vocabulary a user brings is usually the first thing a framework takes away
+from them. Three slots is structural; the words are the user's.
 
 ## What each example is for
 
@@ -51,11 +61,55 @@ partway through. That lets the example be checked rather than admired. It is
 synthetic for three reasons: it ships (real building metering rarely may), it
 runs in under a minute, and nothing else can give a known ground truth.
 
-Neither covers for the other. Synthetic data shows the machinery runs and the
-selection behaves; it does not show the approach survives a messy record. Real
-data shows the opposite. **A third example, on a real public dataset from
-neither domain, would strengthen the paper further and is the obvious next
-thing to add.**
+**Appliances** is the one a sceptic can reproduce without asking us for
+anything. It is someone else's data, under CC BY 4.0, shaped by someone
+else's choices — and it carries decoys its own authors planted. The dataset
+page states two random variables were added "for testing the regression
+models and to filter out non predictive attributes". The synthetic example
+had to invent such channels so `dependency_surface` had something real to
+penalise; here they come with the data, in a citable source.
+
+Two things about it the documentation does not say, found by looking: `rv1`
+and `rv2` are **identical in every row**, so the file carries one random
+column duplicated rather than two independent ones; and the record has **no
+missing values at all**, so this example does not exercise gap handling or
+the embargo. Guntersville does that.
+
+None of the three covers for the others.
+
+## What the appliances example actually shows
+
+Fitted on raw contemporaneous sensors, held-out window April 20 to May 27:
+
+| | RMSE |
+|---|---|
+| weekday-hour reference | **89.6 Wh** |
+| train mean (a dumber baseline) | 90.1 Wh |
+| Ridge, 24 sensors | 96.1 Wh — skill **−0.149** |
+| RandomForest, 24 sensors | 169.2 Wh — skill **−2.564** |
+
+**Nothing beats a weekly average.** Every `level_skill` clips to zero, and
+RandomForest is nearly three times worse than doing almost nothing. A
+leaderboard ranking these models against *each other* would have put
+`RandomForest - indoor_weather` on top and said nothing about that — which
+is the case for scoring against a reference rather than a peer group.
+
+Part of this is a real limitation and is named as such: `run_manifest.py`
+**does not apply the manifest's `transformations`**, so there are no lagged
+or smoothed inputs. The published work on this dataset uses them. See the
+runner's docstring for why they are left undone rather than approximated —
+briefly, moving averages are what size the embargo, and adding them without
+it would buy better numbers by breaking the discipline.
+
+The decoys still land. Adding `rv1` and `rv2` to the 24-sensor set:
+
+| | accuracy | sensor_burden | overall |
+|---|---|---|---|
+| `RandomForest - indoor_weather` | 0.273 | 0.367 | **0.362** |
+| `RandomForest - indoor_decoys` | 0.266 | 0.333 | 0.347 |
+
+Two columns of documented noise: accuracy unchanged, burden down, overall
+down. The framework declines them, which is the whole job.
 
 ## The result the building example is built to produce
 
