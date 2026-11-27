@@ -400,9 +400,10 @@ def r_aliased_columns(X: np.ndarray, tol: float = 1e-7) -> np.ndarray:
     has fallen below ``tol`` times its original norm.  Rejected columns get an
     ``NA`` coefficient and play no part in the fit.
 
-    This matters here rather than being a pedantic detail: preprocessing defines
-    ``QT = QG + QS``, so every feature set containing the full reservoir block is
-    EXACTLY rank-deficient.  sklearn's ``LinearRegression`` uses ``lstsq``, whose
+    This matters rather than being a pedantic detail. Any feature set holding
+    an exact linear identity among its columns -- a total alongside its own
+    parts, which is how it usually arises -- is EXACTLY rank-deficient. The
+    case this was found on defined ``QT = QG + QS``.  sklearn's ``LinearRegression`` uses ``lstsq``, whose
     minimum-norm solution spreads weight across the collinear group and gives
     visibly different metrics (up to 2.8e-2 RMSE here).  Dropping columns the way
     R does reproduces the original results.
