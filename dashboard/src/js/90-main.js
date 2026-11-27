@@ -28,6 +28,32 @@
   B.boot = function (data, series, fcseries) {
     B.DATA = data;
 
+    // Family order fixes colour assignment, and only eight families can have a
+    // hue, so the order decides who gets one.
+    //
+    // Alphabetical was tried and is wrong: it handed prime slots to ExtraTrees
+    // and MLP, which never place, and pushed Ridge, GPR-linear and SVR-linear
+    // into grey -- families that appear in the top results constantly. Order
+    // by the best score each family reaches ANYWHERE in the pool instead, so
+    // the hues go to the families a reader actually looks at.
+    //
+    // Computed once from the whole pool, never from the current ranking, so it
+    // does not change when weights or filters change: colour follows the
+    // entity, never its rank.
+    const bestByFamily = {};
+    Object.keys(B.DATA.uses || {}).forEach(u => {
+      (B.DATA.uses[u].candidates || []).forEach(c => {
+        const v = c.holdout_level_skill;
+        if (v === null || v === undefined || !isFinite(v)) return;
+        if (!(c.family in bestByFamily) || v > bestByFamily[c.family]) {
+          bestByFamily[c.family] = v;
+        }
+      });
+    });
+    B.FAMILY_ORDER = Object.keys(bestByFamily)
+      .filter(f => !B.BASELINE_COLOUR[f])
+      .sort((a, b) => (bestByFamily[b] - bestByFamily[a]) || a.localeCompare(b));
+
     // The axes are a property of the PROJECT, not of this page. Adopting them
     // here is what lets the same build serve a different domain with different
     // names for the three concerns.

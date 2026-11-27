@@ -27,16 +27,68 @@ window.Bench = window.Bench || {};
     interpretability: "share of output traceable to cause"
   };
 
-  B.FAMILY_COLOUR = {
-    "GPR-linear": "#0E7C86", "GLM": "#1D4E89", "Ridge": "#3A7CA5",
-    "Lasso": "#5B8C5A", "PCR": "#6D5192", "SVR-linear": "#B07D2B",
-    "RandomForest": "#9C4F2E", "HistGradientBoosting": "#7A3B4E",
-    "ExtraTrees": "#8C6239", "MLP": "#6B4C7A",
-    "ElasticNet": "#4A7A6B", "Huber": "#8A6A3B",
-    // The baseline everything is measured against, held apart in light red so it
-    // never reads as one more candidate.
-    "Persistence": "#E58B8B", "DampedPersistence": "#C96A6A"
+  // Categorical ramp: the reference theme's eight slots, in fixed order.
+  //
+  // Not chosen by eye, and not generated either -- both were tried and
+  // measured. The palette this replaces failed validation badly: 8 of its 12
+  // colours sat below the chroma floor (reading as grey), and its worst
+  // adjacent pair was dE 10.6 for NORMAL vision against a floor of 15, which
+  // put Huber and ElasticNet side by side in the results table effectively
+  // indistinguishable.
+  //
+  // Generating a replacement with colour-science established the ceiling
+  // rather than beating it. Twelve hues at one lightness are impossible under
+  // dichromacy -- protan and deutan collapse red against green, giving dE 2.5.
+  // Freeing lightness reaches dE 9.4 at ten colours, but spends the lightness
+  // range and fails contrast against a light surface. These eight pass all
+  // five checks: lightness band, chroma floor, CVD separation, normal-vision
+  // separation, and contrast.
+  //
+  // EIGHT IS THE CEILING, so the ninth family is not a generated hue. It takes
+  // OTHER_COLOUR, and the legend says so. A set of twenty tints nobody can
+  // separate is not more information, it is less.
+  B.RAMP = [
+    "#2a78d6",  // blue
+    "#eb6834",  // orange
+    "#1baf7a",  // aqua
+    "#eda100",  // yellow
+    "#e87ba4",  // magenta
+    "#008300",  // green
+    "#6250d6",  // violet
+    "#e34948"   // red
+  ];
+
+  B.OTHER_COLOUR = "#8899A2";
+
+  // Reference forecasts sit OUTSIDE the categorical ramp. They are not
+  // candidates competing for identity; they are the yardstick, and giving one
+  // a candidate's hue invites reading it as one.
+  B.BASELINE_COLOUR = {
+    "Persistence": "#E58B8B",
+    "DampedPersistence": "#C96A6A"
   };
+
+  /**
+   * Colour for a model family.
+   *
+   * Assignment is by POSITION in the project's family order, not by name, so a
+   * project that brings its own families gets colours without editing this
+   * file -- which is the whole point of the generalisation. The order is fixed
+   * for a given bench, so a family does not change colour when a filter
+   * changes the set on screen.
+   */
+  B.familyColour = function familyColour(name) {
+    if (B.BASELINE_COLOUR[name]) return B.BASELINE_COLOUR[name];
+    const order = B.FAMILY_ORDER || [];
+    const i = order.indexOf(name);
+    return (i >= 0 && i < B.RAMP.length) ? B.RAMP[i] : B.OTHER_COLOUR;
+  }
+
+  // Back-compat for call sites still reading the old map. Resolves through
+  // familyColour so there is one source of truth.
+  B.FAMILY_COLOUR = new Proxy({}, {
+    get: (_, k) => (typeof k === "string" ? B.familyColour(k) : undefined)
+  });
 
   B.OBSERVED_COLOUR = "#000000";
   B.OBSERVED_DASH = "5 3";
