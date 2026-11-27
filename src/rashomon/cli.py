@@ -37,6 +37,7 @@ import pandas as pd
 # sys.path on import is a library that breaks whatever imported it.
 from . import complexity as cx
 from . import export as ex
+from . import forecasting as fx
 from . import manifest as mf
 from . import registry as reg
 from . import repository as repo
@@ -103,6 +104,167 @@ def _custom_metrics(man):
         out.append((spec, d))
     return out
 
+
+
+# --------------------------------------------------------------------------- #
+# The forecast half
+# --------------------------------------------------------------------------- #
+
+def run_forecast(man, src, frame, date_col, ref_factory, quiet=False,
+                 families=None):
+    """Rolling-origin backtest for every (architecture x learner) pair.
+
+    Returns rows in the same shape the simulation half produces, so the same
+    ranking and the same page handle both. The metric NAMES are the
+    manifest's, which is what lets one taxonomy score two different problems.
+
+    A forecast is scored the way it would be used: at each origin the model
+    sees only data strictly before that time, issues the full horizon, and is
+    verified against what happened. What it may use at issue time is the
+    manifest's decision, not this function's.
+    """
+    spec = man.forecast
+    if spec is None:
+        return []
+
+    # Architectures are plugins; the loop that drives them is the core's.
+    # Requiring a backtest() beside each architecture -- which an earlier
+    # draft of this did -- would have made every third party shipping an
+    # architecture also ship a rolling-origin loop, which is both a burden
+    # and an invitation for their boundary conditions to differ from ours.
+    archs = {name.rsplit(":", 1)[-1]: reg.resolve_architecture(name)
+             for name in spec.architectures}
+    backtest = fx.backtest
+
+    # -- the frame ---------------------------------------------------------- #
+    if spec.input_source == "adapter":
+        getter = getattr(src, "forecast_frame", None)
+        if not callable(getter):
+            print(f"  forecast: {man.adapter} declares inputs.source "
+                  f"'adapter' but has no forecast_frame(). The manifest says "
+                  f"a real forecast archive exists; the adapter does not "
+                  f"supply one, and substituting observations would measure "
+                  f"something else entirely.")
+            return []
+        fframe = getter()
+        exog = tuple(spec.available_at_issue)
+    else:
+        step = tfm.step_hours(frame[date_col])
+        origins = fx.operational_origins(
+            frame[date_col], spec.issue_interval_hours,
+            spec.effective_warmup, spec.horizon_hours)
+        if not origins:
+            print(f"  forecast: no origin has {spec.effective_warmup}h of "
+                  f"history behind it and {spec.horizon_hours}h of truth "
+                  f"ahead; the record is too short for this horizon")
+            return []
+        exog = tuple(c for c in spec.available_at_issue if c in frame.columns)
+        fframe = fx.build_frame(
+            frame, date_col, man.target, origins, spec.horizon_hours,
+            exog=exog, perfect_forcing=spec.perfect_forcing,
+            lead_step_hours=max(step, 1.0))
+
+    if fframe is None or fframe.empty:
+        print("  forecast: no evaluable (origin, lead) rows")
+        return []
+
+    origins = sorted(pd.DatetimeIndex(fframe["analysis_time"]).unique())
+    print(f"  forecast: {len(origins):,} origins x {spec.horizon_hours}h "
+          f"horizon, refit every {spec.refit_every}"
+          + ("  [PERFECT FORCING -- an upper bound, not the operational "
+             "system]" if spec.perfect_forcing else ""))
+
+    # -- the reference ------------------------------------------------------ #
+    # The reference is given the WHOLE record, not just pre-origin history.
+    #
+    # Persistence is a lookup, and the value it looks up is the observation
+    # at the ORIGIN -- which is known at issue time by definition, so reading
+    # it is not leakage. Restricting the table to pre-origin history, as an
+    # earlier version did, made it return one constant for every valid time
+    # after the first origin: a flat line masquerading as persistence, weak
+    # enough to hand every candidate skill it had not earned. A persistence
+    # ARCHITECTURE scored 0.052 against it, when the only honest answer is
+    # zero, and that was the clue.
+    #
+    # The sharp edge this leaves: a LEARNED reference -- a climatology --
+    # fitted over the whole record would leak. Persistence does not learn,
+    # and a manifest choosing something that does should fit it on history.
+    hist = frame
+    ref_spec = spec.reference or (man.reference or {}).get("plugin", "")
+    if ref_spec:
+        d = reg.resolve_metric(ref_spec)
+        ref_fn = d["callable"](hist.rename(columns={date_col: "date"}),
+                               man.target, "date")
+    else:
+        ref_fn = ref_factory(hist, man.target, date_col) if ref_factory else None
+
+    # -- candidates --------------------------------------------------------- #
+    cards = {c.name: c for c in repo.build_repository(include_flexible=True)}
+    wanted = {n for sp in man.models for n in reg.resolve_models(sp)}
+    cards = {k: v for k, v in cards.items() if k in wanted}
+    if families:
+        cards = {k: v for k, v in cards.items() if k in set(families)}
+
+    rows = []
+    for aname, factory in archs.items():
+        for cname, card in sorted(cards.items()):
+            t0 = time.time()
+            try:
+                arch = factory(card.factory)
+                res = backtest(arch, fframe, list(exog), origins,
+                               target=man.target,
+                               train_window_hours=spec.train_window_hours,
+                               refit_every=spec.refit_every)
+            except Exception as e:                       # noqa: BLE001
+                print(f"    {cname}/{aname}: {type(e).__name__}: "
+                      f"{str(e)[:70]}")
+                continue
+            if res is None or len(res) == 0:
+                continue
+
+            # `origin` is this frame's name for the issue time; the
+            # reference protocol calls it analysis_time. Without the rename
+            # persistence fell through to its plain-series branch and read
+            # the last value before each VALID time -- a one-step-ahead
+            # oracle, which is a different and much stronger baseline than
+            # the one the manifest asked for.
+            ref = (ref_fn(res.rename(columns={"valid_time": "date",
+                                              "origin": "analysis_time"}))
+                   if ref_fn is not None else np.full(len(res), np.nan))
+            row = fx.score_run(res, ref, spec.bands)
+            if not row:
+                continue
+
+            # The axes the backtest cannot measure, taken from what the
+            # candidate IS rather than from what it scored. n_models is the
+            # operational-complexity number: how many fitted objects an
+            # operator trains, monitors and retrains.
+            n_models = int(getattr(arch, "n_models", 1))
+            row.update({
+                "model_id": f"{cname}/{aname}",
+                "architecture": aname,
+                "learner": cname,
+                "family": cname,
+                "feature_set": "forecast_inputs",
+                "feature_set_label": "forecast_inputs",
+                "n_models": n_models,
+                "n_features": len(exog),
+                "inputs": sorted(exog),
+                "dependency_surface": len(exog),
+                "complexity_class": card.complexity_class,
+                "is_probabilistic": getattr(arch, "predict_sd", None) is not None,
+                "inputs_available": True,
+                "perfect_forcing": bool(spec.perfect_forcing),
+                "fit_seconds": round(time.time() - t0, 2),
+            })
+            rows.append(row)
+            if not quiet:
+                print(f"    {cname + '/' + aname:<34}"
+                      f"{row['fit_seconds']:>7.1f}s  "
+                      f"rmse {row.get('rmse', float('nan')):.3f}  "
+                      f"skill {row.get('level_skill', float('nan')):.3f}",
+                      flush=True)
+    return rows
 
 def run(manifest_path: str, top: int = 8, quiet: bool = False,
         families: list | None = None,
@@ -303,6 +465,16 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
     if not rows:
         raise SystemExit("no candidate could be fitted; nothing to rank")
 
+    # The forecast half, when the manifest declares one. Scored separately
+    # and ranked separately: a simulation and a forecast are different
+    # problems on the same record, and a single leaderboard across both
+    # would compare numbers that do not mean the same thing.
+    forecast_rows = []
+    if man.forecast is not None:
+        print("\n== forecast ==")
+        forecast_rows = run_forecast(man, src, frame, date_col, ref_factory,
+                                     quiet=quiet, families=families)
+
     # -- rank --------------------------------------------------------------- #
     df = pd.DataFrame(rows)
     prefs = tx.Preferences(axis_weights=dict(man.default_weights))
@@ -323,8 +495,15 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
               f"{r.overall_score:>10.3f}")
     print(f"\nran in {time.time() - t0:.1f}s")
     if export:
+        extra_uses = {}
+        if forecast_rows:
+            fdf = pd.DataFrame(forecast_rows)
+            franked = tx.score(fdf, prefs).sort_values("overall_score",
+                                                       ascending=False)
+            extra_uses["forecast"] = franked
         out = ex.write(export, ex.build_payload(
-            man, ranked, groups, tx, describe=desc))
+            man, ranked, groups, tx, describe=desc,
+            extra_uses=extra_uses))
         print(f"   wrote {out}  ({out.stat().st_size / 1024:.0f} KB)")
         if traces:
             spath = out.parent / (out.stem + ".series.json")

@@ -88,7 +88,8 @@ def candidate_rows(ranked: pd.DataFrame, groups: dict[str, list[str]]) -> list[d
 
 
 def build_payload(man, ranked: pd.DataFrame, groups: dict[str, list[str]],
-                  taxonomy, describe: dict | None = None) -> dict:
+                  taxonomy, describe: dict | None = None,
+                  extra_uses: dict | None = None) -> dict:
     """The whole bench.json, from a manifest and one ranked run."""
     windows = {
         "train_end": man.windows.train_end,
@@ -142,6 +143,16 @@ def build_payload(man, ranked: pd.DataFrame, groups: dict[str, list[str]],
             }
         },
     }
+    # Further uses -- today that means the forecast half. Each is ranked on
+    # its own terms before it arrives here, because a simulation score and a
+    # forecast score are not the same quantity and one leaderboard across
+    # both would invite exactly that reading.
+    for use, frame in (extra_uses or {}).items():
+        payload["uses"][use] = {
+            "candidates": candidate_rows(frame, groups),
+            "problems": {},
+        }
+
     if describe:
         payload["source"] = describe
     return payload

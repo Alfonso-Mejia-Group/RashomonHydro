@@ -122,6 +122,32 @@ evaluation:
     seed: 0
   acceptance: 64.0        # kW^2 MSE -- an 8 kW RMSE, stated not inferred
 
+forecast:
+  # The synthetic example forecasts too, so the forecast half can be run and
+  # checked without the reservoir data -- which a clone does not have.
+  horizon_hours: 48
+  issue_interval_hours: 6
+  warmup_hours: 336             # two weeks of history behind every origin
+  train_window_hours: 2160      # 90 days, rolling
+  refit_every: 4                # every 4th origin, i.e. daily
+  lead_bands: [[0, 6], [6, 24], [24, 48]]
+
+  architectures:
+    # Written in THIS example, importing nothing from the framework, to
+    # check that an architecture really is a plugin rather than a privilege
+    # the shipped ones enjoy.
+    - framework.examples.building.architectures:anchored_direct
+    - framework.examples.building.architectures:persistence
+
+  inputs:
+    # Only the building's own past. Its weather drivers are observations,
+    # not forecasts: claiming to know next week's outside air temperature
+    # because the column exists in the file is the single easiest way to
+    # make a backtest look far better than the live system ever would.
+    source: target_history
+
+  reference: builtin:persistence
+
 reference:
   plugin: framework.examples.building.metrics:same_hour_last_week
   gap_policy: interpolate
