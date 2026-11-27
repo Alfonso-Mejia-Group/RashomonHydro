@@ -60,9 +60,13 @@
         td.innerHTML = cell;
       }
       tr.appendChild(td);
-      tr.appendChild(B.el("td", null, "<strong>" + r.overall.toFixed(3) + "</strong>"));
+      tr.appendChild(B.el("td", null, "<strong>"
+        + (r.overall === null ? "—" : r.overall.toFixed(3)) + "</strong>"));
       B.AXES.forEach(a => {
         const v = r.axisScores[a];
+        // An em dash where nothing was measured. A blank cell reads as a
+        // rendering fault; a number reads as a measurement. Neither is true.
+        if (v === null) { tr.appendChild(B.el("td", null, "—")); return; }
         tr.appendChild(B.el("td", null,
           "<span class='cellbar' style='width:" + (v * 26).toFixed(0) + "px'></span>" + v.toFixed(2)));
       });

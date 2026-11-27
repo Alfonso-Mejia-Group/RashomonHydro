@@ -126,7 +126,15 @@
     // showed the observed line alone. null means "follow the ranking again".
     document.getElementById("use-seg").addEventListener("click", e => {
       const b = e.target.closest("button"); if (!b) return;
-      B.state.use = b.dataset.use; B.state.traces = null; B.state.origin = 0; B.render();
+      B.state.use = b.dataset.use; B.state.traces = null; B.state.origin = 0;
+      // The axis and metric panels are rebuilt, not just re-rendered. Which
+      // metrics a use can measure differs between the two halves, and the
+      // coverage note under each slider is written when the row is built --
+      // so without this the forecast view kept the simulation view's notes
+      // and silently claimed an axis was scored when it was not.
+      B.buildAxisWeights();
+      B.buildMetricWeights();
+      B.render();
     });
     document.getElementById("window-seg").addEventListener("click", e => {
       const b = e.target.closest("button"); if (!b) return;

@@ -164,8 +164,15 @@
     B.AXES.forEach((ax, i) => {
       const [lx, ly, anchor] = labelPos[i] || labelPos[0];
       const t = el("text", { x: lx, y: ly, "text-anchor": anchor, class: "ax-title" });
+      // A corner reading "AUDITABILITY 25%" while that axis contributes
+      // nothing is the most direct way this page could mislead, because the
+      // number is right there next to the shape it supposedly explains.
+      const cov = B.axisCoverage(ax);
+      const inert = cov && cov.inert;
       t.textContent = B.axisLabel(ax).toUpperCase() + "  "
-                    + Math.round(aw[ax] * 100) + "%";
+                    + Math.round(aw[ax] * 100) + "%"
+                    + (inert ? "  (not measured)" : "");
+      if (inert) t.setAttribute("opacity", "0.55");
       svg.appendChild(t);
     });
 

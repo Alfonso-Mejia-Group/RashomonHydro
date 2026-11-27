@@ -33,6 +33,19 @@ window.Bench = window.Bench || {};
     return s.charAt(0).toUpperCase() + s.slice(1);
   }
 
+  /** Coverage for an axis in the CURRENT use, or null when unknown.
+   *
+   * Older payloads carry no coverage block at all, and absence must read as
+   * "not known" rather than "nothing is wrong" -- a page that silently
+   * reports full coverage for a file that never measured it is worse than
+   * one that says nothing.
+   */
+  B.axisCoverage = function axisCoverage(ax) {
+    const use = (B.DATA.uses || {})[B.state && B.state.use];
+    const cov = use && use.coverage;
+    return (cov && cov[ax]) || null;
+  }
+
   /** The one-line note under an axis slider, from the manifest.
    *
    * This was a literal map keyed by the three original axis names. Any other

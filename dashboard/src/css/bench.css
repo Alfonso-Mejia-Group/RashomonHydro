@@ -546,3 +546,14 @@
   footer { margin-top: 34px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--ink-3); line-height: 1.6; }
 
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+  /* An axis this view cannot score. Stated plainly rather than coloured like
+     an error: nothing is broken, the weighting is simply not the one the
+     manifest declares, and the reader needs to know which. */
+  .axis-inert, .axis-partial {
+    font: 500 10.5px/1.45 var(--sans);
+    margin-top: 3px;
+  }
+  .axis-inert { color: var(--warn, #9A5B00); }
+  .axis-partial { color: var(--ink-3); }
+  .wlab.is-inert .wname { opacity: .6; }
