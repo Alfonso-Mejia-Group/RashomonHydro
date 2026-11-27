@@ -50,18 +50,23 @@
     const side = 430, h = side * Math.sqrt(3) / 2;
     const ox = (W - side) / 2, oy = 46;
 
-    // Corners, clockwise from the top. Order matches AXES so the barycentric
-    // conversion below can stay generic.
-    const corner = {
-      accuracy:        [ox + side / 2, oy],
-      maintainability: [ox,            oy + h],
-      interpretability:[ox + side,     oy + h]
-    };
+    // Corners, clockwise from the top, assigned BY POSITION from B.AXES.
+    //
+    // This used to be a literal keyed by the three original axis names, with
+    // a comment claiming the conversion below stayed generic. It did not: a
+    // project naming its axes anything else got `undefined` for every corner,
+    // and renderTernary threw on the first `.join`. Because that throw
+    // happened inside render(), it took the trade-off surface, the series
+    // chart, the problem panel AND the candidates table down with it -- four
+    // blank panels from one hardcoded key.
+    const corner = {};
+    [[ox + side / 2, oy], [ox, oy + h], [ox + side, oy + h]]
+      .forEach((pt, i) => { if (B.AXES[i]) corner[B.AXES[i]] = pt; });
 
     // Barycentric -> pixel. Weights need not be normalised; zero total falls
     // back to the centroid rather than producing NaN.
     function xy(w) {
-      const t = w.accuracy + w.maintainability + w.interpretability;
+      const t = B.AXES.reduce((a, ax) => a + (w[ax] || 0), 0);
       if (!(t > 0)) {
         return [ox + side / 2, oy + h * 2 / 3];
       }
@@ -77,8 +82,9 @@
     const svg = el("svg", {
       viewBox: "0 0 " + W + " " + H,
       role: "img",
-      "aria-label": "Every candidate placed by its mix of accuracy, "
-        + "maintainability and interpretability; marker size is the weighted "
+      "aria-label": "Every candidate placed by its mix of "
+        + B.AXES.map(a => B.axisLabel(a).toLowerCase()).join(", ")
+        + "; marker size is the weighted "
         + "overall score, which is the quantity the ranking sorts on. Position "
         + "shows balance only -- a candidate strong on all three sits at the "
         + "centre."
@@ -98,11 +104,16 @@
     // themselves. The pairing below is what keeps three families of labels from
     // landing on top of each other: accuracy reads up the left edge,
     // maintainability along the bottom, interpretability up the right.
-    const ZERO_AXIS = {
-      accuracy: "interpretability",
-      maintainability: "accuracy",
-      interpretability: "maintainability"
-    };
+    // Keyed by POSITION, not by name. This used to be a literal map from
+    // "accuracy" to "interpretability" and so on, which silently produced
+    // undefined for any project whose axes are called something else -- and
+    // a project naming its axes is the entire point of the manifest.
+    // Rotation by index is the same pairing, stated in a way that survives
+    // the words changing.
+    const ZERO_AXIS = {};
+    B.AXES.forEach((ax, i) => {
+      ZERO_AXIS[ax] = B.AXES[(i + 2) % B.AXES.length];
+    });
     const centroid = [ox + side / 2, oy + h * 2 / 3];
 
     /** The point on `ax`'s own edge at share `f`, pushed `pad` px outward. */
@@ -142,16 +153,19 @@
       fill: "none", class: "axis-line"
     }));
 
-    const labelAt = {
-      accuracy:        [ox + side / 2, oy - 16, "middle"],
-      // Clear of the bottom edge's tick row (pad 14).
-      maintainability: [ox - 6,        oy + h + 34, "start"],
-      interpretability:[ox + side + 6, oy + h + 34, "end"]
-    };
-    B.AXES.forEach(ax => {
-      const [lx, ly, anchor] = labelAt[ax];
+    // By position, like `corner` above. The bottom two clear the tick row
+    // (pad 14). Keyed by literal axis name this threw "undefined is not
+    // iterable" on the destructure for any project with its own vocabulary.
+    const labelPos = [
+      [ox + side / 2, oy - 16, "middle"],
+      [ox - 6, oy + h + 34, "start"],
+      [ox + side + 6, oy + h + 34, "end"]
+    ];
+    B.AXES.forEach((ax, i) => {
+      const [lx, ly, anchor] = labelPos[i] || labelPos[0];
       const t = el("text", { x: lx, y: ly, "text-anchor": anchor, class: "ax-title" });
-      t.textContent = ax.toUpperCase() + "  " + Math.round(aw[ax] * 100) + "%";
+      t.textContent = B.axisLabel(ax).toUpperCase() + "  "
+                    + Math.round(aw[ax] * 100) + "%";
       svg.appendChild(t);
     });
 
@@ -168,11 +182,12 @@
       });
       const title = document.createElementNS(NS, "title");
       const s = r.axisScores;
+      // Built from B.AXES rather than three literal names, which threw on
+      // .toFixed of undefined for any project with its own vocabulary.
       title.textContent = r.c.model_id
-        + "\noverall " + r.overall.toFixed(3)
-        + "\naccuracy " + s.accuracy.toFixed(2)
-        + " · maintainability " + s.maintainability.toFixed(2)
-        + " · interpretability " + s.interpretability.toFixed(2);
+        + "\noverall " + r.overall.toFixed(3) + "\n"
+        + B.AXES.map(ax => B.axisLabel(ax).toLowerCase() + " "
+                           + Number(s[ax] || 0).toFixed(2)).join(" · ");
       c.appendChild(title);
       svg.appendChild(c);
     });

@@ -62,3 +62,10 @@ desktop.ini
 /build/
 /dist/
 *.egg-info/
+
+# Generated bench payloads and pages for the example manifests. Reproducible
+# from their manifests; the reservoir's bench.json stays tracked because the
+# data behind it cannot be.
+/dashboard/data/building.json
+/dashboard/data/appliances.json
+/dashboard/dist/

@@ -1,0 +1,156 @@
+"""Turn a ranked run into the payload the dashboard reads.
+
+The dashboard was built for one project and read a file that one script
+wrote. That made it a Guntersville viewer with a generic-looking interface.
+This writes the same file from any manifest, so the dashboard becomes what it
+always looked like it was.
+
+The schema is dashboard/data/bench.json, and it is a contract rather than a
+dump: the page renders from these keys and nothing else, so a missing one is
+a blank panel rather than an error. Every field the page reads is written
+here, with a stated default where a manifest-driven run has nothing to say --
+an explicit empty is debuggable, an absent key is not.
+
+Ranked versus reported
+----------------------
+Candidates carry each metric twice: `level_skill` from the SELECT window,
+which the ranking uses, and `holdout_level_skill` from the held-out window,
+which is reported and never ranked on. The prefix is the whole safeguard.
+Picking the best of N on a window and then quoting that window's score is
+selection bias however honest each number is on its own, and a column name
+that cannot be confused is cheaper than remembering not to confuse them.
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+#: Feature-set labels gain a suffix when a transformation is applied, e.g.
+#: "weather_schedule+ma24r". The dashboard shows window and alignment as
+#: separate facets, so they are parsed back out rather than left in the name.
+_MA_SUFFIX = re.compile(r"\+ma(\d+)([rc])$")
+
+_ALIGN = {"r": "right", "c": "center"}
+
+
+def _split_label(label: str) -> tuple[str, int, str]:
+    """'weather_schedule+ma24r' -> ('weather_schedule', 24, 'right')."""
+    m = _MA_SUFFIX.search(label)
+    if not m:
+        return label, 0, "none"
+    return label[: m.start()], int(m.group(1)), _ALIGN.get(m.group(2), m.group(2))
+
+
+def candidate_rows(ranked: pd.DataFrame, groups: dict[str, list[str]]) -> list[dict]:
+    """The ranked frame as the dashboard's candidate records."""
+    def clean(v: Any) -> Any:
+        if isinstance(v, (pd.Timestamp,)):
+            return str(v)
+        if v is None:
+            return None
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            return v
+        if f != f or f in (float("inf"), float("-inf")):   # NaN / inf
+            return None
+        return v.item() if hasattr(v, "item") else v
+
+    out = []
+    for _, r in ranked.iterrows():
+        d = {k: clean(v) for k, v in r.items()}
+        label = str(d.get("feature_set", ""))
+        base, ma, align = _split_label(label)
+        cols = groups.get(label, [])
+        d.update({
+            "feature_set": base,
+            "ma": ma,
+            "align": align,
+            "inputs": list(cols),
+            "n_features": int(d.get("n_features") or len(cols)),
+            # Fields the page reads that a manifest-driven run has no value
+            # for. Written explicitly: the page treats a missing key and an
+            # empty one differently, and only one of them is debuggable.
+            "hyperparam": d.get("hyperparam", ""),
+            "tags": d.get("tags", []),
+            "note": d.get("note", ""),
+            "engineered": bool(ma),
+            "in_shortlist": False,
+            "ceiling_key": base,
+            "inputs_available": True,
+        })
+        out.append(d)
+    return out
+
+
+def build_payload(man, ranked: pd.DataFrame, groups: dict[str, list[str]],
+                  taxonomy, describe: dict | None = None) -> dict:
+    """The whole bench.json, from a manifest and one ranked run."""
+    windows = {
+        "train_end": man.windows.train_end,
+        "select_start": man.windows.train_end,
+        "select_end": man.windows.select_end,
+        "test_start": man.windows.select_end,
+        "test_end": man.windows.test_end,
+        "common_rows": bool((man.evaluation or {}).get("common_rows", True)),
+        # Stated on the page so a reader does not have to infer it, because
+        # inferring it wrongly is the single most consequential misreading
+        # available: these are not the same window and the scores differ.
+        "ranked_on": "select",
+        "reported_on": "test",
+        "test_end_reason": man.windows.test_end_reason,
+        "exclusions": [
+            {"from": e.start, "to": e.end, "reason": e.reason}
+            for e in man.exclusions
+        ],
+    }
+
+    from . import provenance as pv
+    payload = {
+        "generated": pd.Timestamp.utcnow().strftime("%Y-%m-%d %H:%M UTC"),
+        "target": man.target,
+        "project": {
+            "name": man.name,
+            "title": man.title,
+            "description": (man.raw.get("project", {}) or {}).get("description", ""),
+            "units": man.units,
+        },
+        "axes": [
+            {"name": a.name, "label": a.label, "weight": a.weight,
+             "description": a.description}
+            for a in man.axes
+        ],
+        "acceptance_mse": (man.evaluation or {}).get("acceptance"),
+        "windows": windows,
+        "metrics": [
+            {"name": m.name, "axis": m.axis,
+             "higher_is_better": m.higher_is_better,
+             "native": m.native_unit_interval,
+             "probabilistic_only": m.probabilistic_only,
+             "description": m.description}
+            for m in taxonomy.METRICS
+        ],
+        "provenance": pv.stamp(seed=0),
+        "uses": {
+            "simulation": {
+                "candidates": candidate_rows(ranked, groups),
+                "problems": {},
+            }
+        },
+    }
+    if describe:
+        payload["source"] = describe
+    return payload
+
+
+def write(path: str | Path, payload: dict) -> Path:
+    """Write the payload, creating the directory if need be."""
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(payload, indent=1, ensure_ascii=False),
+                 encoding="utf8")
+    return p

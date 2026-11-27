@@ -8,7 +8,10 @@
     B.AXES.forEach(ax => {
       const row = B.el("div", "wrow");
       const lab = B.el("div", "wlab");
-      lab.appendChild(B.el("span", "wname", B.esc(ax[0].toUpperCase() + ax.slice(1))));
+      // Through axisLabel, which honours a manifest's own `label` and
+      // otherwise turns `sensor_burden` into "Sensor burden". Capitalising
+      // the raw name here printed the underscore.
+      lab.appendChild(B.el("span", "wname", B.esc(B.axisLabel(ax))));
       const pct = B.el("span", "wpct"); pct.id = "pct-" + ax;
       lab.appendChild(pct);
       row.appendChild(lab);
@@ -18,8 +21,12 @@
       inp.setAttribute("aria-label", ax + " weight");
       inp.addEventListener("input", () => { B.state.axis[ax] = parseFloat(inp.value); B.render(); });
       row.appendChild(inp);
-      row.appendChild(B.el("div", "step-note", B.esc(B.AXIS_BLURB[ax])));
-      row.lastChild.style.margin = "0";
+      const blurb = B.axisBlurb(ax);
+      if (blurb) {
+        const note = B.el("div", "step-note", B.esc(blurb));
+        note.style.margin = "0";
+        row.appendChild(note);
+      }
       host.appendChild(row);
     });
   }

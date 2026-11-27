@@ -212,12 +212,7 @@
       return d;
     };
 
-    // Observed first and underneath, so the predictions read against it.
     const ref = at(refSrc);
-    if (ref) svg.appendChild(el("path", { d: path(ref.obs, ref.lead), fill: "none",
-                                 stroke: B.OBSERVED_COLOUR, "stroke-width": "1.8",
-                                 "stroke-dasharray": B.OBSERVED_DASH,
-                                 "stroke-opacity": ".9" }));
     // Envelopes first, so every line sits on top of them.
     //
     // Only architectures with a genuine lead-h posterior get one. The recursive
@@ -256,6 +251,18 @@
         "stroke-width": c.baseline ? "1.6" : "1.5"
       }, c.baseline ? { "stroke-dasharray": "2 2" } : {})));
     });
+
+    // Observed LAST, so it sits on top of every prediction and envelope.
+    //
+    // SVG has no z-index: paint order is document order. This was drawn
+    // first, and with several traces and their shaded bands over it the one
+    // line a reader checks everything against was the hardest to see --
+    // worst exactly where the predictions diverge, which is the only place
+    // it is being read.
+    if (ref) svg.appendChild(el("path", { d: path(ref.obs, ref.lead), fill: "none",
+                                 stroke: B.OBSERVED_COLOUR, "stroke-width": "1.8",
+                                 "stroke-dasharray": B.OBSERVED_DASH,
+                                 "stroke-opacity": "1" }));
     host.appendChild(svg);
 
     // ---- origin stepper -----------------------------------------------------

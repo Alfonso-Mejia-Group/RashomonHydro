@@ -36,6 +36,7 @@ import pandas as pd
 # An installed package has no repository around it, and a library that edits
 # sys.path on import is a library that breaks whatever imported it.
 from . import complexity as cx
+from . import export as ex
 from . import manifest as mf
 from . import registry as reg
 from . import repository as repo
@@ -105,7 +106,8 @@ def _custom_metrics(man):
 
 def run(manifest_path: str, top: int = 8, quiet: bool = False,
         families: list | None = None,
-        only_groups: list | None = None) -> pd.DataFrame:
+        only_groups: list | None = None,
+        export: str | None = None) -> pd.DataFrame:
     t0 = time.time()
     man = mf.load(manifest_path)
     tx.configure(man)                     # axes and metrics now come from here
@@ -187,18 +189,27 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
         # a model fitted up to it should handle best.
         tr = tfm.apply_embargo(sub[sub[date_col] < train_end],
                                date_col, train_end, emb)
+        # THREE partitions, not two. Candidates are ranked on `select` and
+        # reported from `holdout`, and the two must not be the same rows:
+        # picking the best of N on a window and then quoting that window's
+        # score is selection bias however honest each number is on its own.
+        # The runner used to skip `select` entirely and rank on the held-out
+        # window, which is exactly the thing the split exists to prevent.
+        sel = sub[(sub[date_col] >= train_end) & (sub[date_col] < select_end)]
         te = sub[(sub[date_col] >= select_end) & (sub[date_col] < test_end)]
         tr_fit = tr[tr[man.target].notna()]
+        sel_sc = sel[sel[man.target].notna()]
         te_sc = te[te[man.target].notna()]
-        if len(tr_fit) < 200 or len(te_sc) < 100:
-            print(f"  skip {gname}: {len(tr_fit)} train / {len(te_sc)} test rows")
+        if len(tr_fit) < 200 or len(sel_sc) < 50 or len(te_sc) < 50:
+            print(f"  skip {gname}: {len(tr_fit)} train / {len(sel_sc)} select "
+                  f"/ {len(te_sc)} holdout rows")
             continue
 
         ref_fn = (ref_factory(tr_fit, man.target, date_col)
                   if ref_factory else None)
 
         print(f"  {gname}: {len(cols)} features, {len(tr_fit):,} train / "
-              f"{len(te_sc):,} test rows", flush=True)
+              f"{len(sel_sc):,} select / {len(te_sc):,} holdout rows", flush=True)
         for cname, card in sorted(cards.items()):
             ok, why = card.feasible(len(tr_fit), len(cols))
             if not ok:
@@ -207,11 +218,20 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
             try:
                 model = card.factory()
                 model.fit(tr_fit[cols], tr_fit[man.target])
+                edof = cx.effective_dof(model, tr_fit[cols])
+                # Ranked on. Bare metric names, as the dashboard expects.
                 row = sc.score_candidate(
-                    model, card.factory, tr_fit, te_sc, cols, man.target,
-                    date_col=date_col,
-                    effective_dof=cx.effective_dof(model, tr_fit[cols]),
+                    model, card.factory, tr_fit, sel_sc, cols, man.target,
+                    date_col=date_col, effective_dof=edof,
                     n_inputs=len(cols), ref_fn=ref_fn)
+                # Reported from, never ranked on. Same metrics, prefixed, so
+                # that nothing downstream can use one where it means the other
+                # without saying so in the column name.
+                hold = sc.score_candidate(
+                    model, card.factory, tr_fit, te_sc, cols, man.target,
+                    date_col=date_col, effective_dof=edof,
+                    n_inputs=len(cols), ref_fn=ref_fn)
+                row.update({f"holdout_{k}": v for k, v in hold.items()})
             except Exception as e:                      # noqa: BLE001
                 print(f"  {gname}/{cname}: {type(e).__name__}: {e}")
                 continue
@@ -221,21 +241,26 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
             # model metric take different arguments and guessing is how you
             # get a number that means nothing.
             if customs:
-                pred = model.predict(te_sc[cols])
-                ref_te = (ref_fn(te_sc) if ref_fn
-                          else sc.climatology_baseline(
-                              tr_fit, man.target, date_col)(te_sc))
-                for spec, d in customs:
-                    fn = d["callable"]
-                    params = dict(spec.params or {})
-                    if d["kind"] == "prediction":
-                        if "timestamps" in fn.__code__.co_varnames:
-                            params["timestamps"] = te_sc[date_col].to_numpy()
-                        row[spec.name] = fn(pred, te_sc[man.target].to_numpy(),
-                                            ref_te, **params)
-                    elif d["kind"] == "model":
-                        row[spec.name] = fn(model, te_sc[cols],
-                                            te_sc[man.target], ref_te, **params)
+                # Both partitions, so a manifest's own metrics are reported
+                # on the same footing as the builtins rather than existing
+                # only on the ranked window.
+                for part, prefix in ((sel_sc, ""), (te_sc, "holdout_")):
+                    pred = model.predict(part[cols])
+                    ref_part = (ref_fn(part) if ref_fn
+                                else sc.climatology_baseline(
+                                    tr_fit, man.target, date_col)(part))
+                    for spec, d in customs:
+                        fn = d["callable"]
+                        params = dict(spec.params or {})
+                        key = prefix + spec.name
+                        if d["kind"] == "prediction":
+                            if "timestamps" in fn.__code__.co_varnames:
+                                params["timestamps"] = part[date_col].to_numpy()
+                            row[key] = fn(pred, part[man.target].to_numpy(),
+                                          ref_part, **params)
+                        elif d["kind"] == "model":
+                            row[key] = fn(model, part[cols], part[man.target],
+                                          ref_part, **params)
 
             row.update({"model_id": f"{cname} - {gname}", "family": cname,
                         "feature_set": gname, "n_features": len(cols),
@@ -273,6 +298,13 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
               "".join(f"{r[c]:>15.3f}" for c in axis_cols) +
               f"{r.overall_score:>10.3f}")
     print(f"\nran in {time.time() - t0:.1f}s")
+    if export:
+        out = ex.write(export, ex.build_payload(
+            man, ranked, groups, tx, describe=desc))
+        print(f"   wrote {out}  ({out.stat().st_size / 1024:.0f} KB)")
+        print(f"   build the page with:  python dashboard/build.py "
+              f"--data {out} --out <path>")
+
     return ranked
 
 
@@ -286,10 +318,13 @@ def main() -> int:
                          "repository on a wide feature set is expensive.")
     ap.add_argument("--groups", default="",
                     help="comma-separated feature groups to run.")
+    ap.add_argument("--export", default=None, metavar="PATH",
+                    help="write a dashboard payload (bench.json) to PATH")
     a = ap.parse_args()
     run(a.manifest, top=a.top, quiet=a.quiet,
         families=[f for f in a.families.split(",") if f],
-        only_groups=[g for g in a.groups.split(",") if g])
+        only_groups=[g for g in a.groups.split(",") if g],
+        export=a.export)
     return 0
 
 
