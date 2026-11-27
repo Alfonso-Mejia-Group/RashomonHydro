@@ -124,25 +124,69 @@ example, it reads Guntersville's gages, and calling it something neutral
 would make the example dishonest about its own data. The *framework* is
 `rashomon`; the example is allowed to be about somewhere.
 
+## The dashboard
+
+The bench ships an interactive page: the Rashomon set on a simplex, weight
+sliders that re-rank live, predicted against observed, and the candidate
+table. It is **one self-contained HTML file** — fonts embedded, no network,
+no server — so it can be committed, emailed, or published on GitHub Pages.
+
+It builds from any manifest, not just this project's:
+
+```
+python -m rashomon.cli framework/examples/building/building.yaml \
+       --export dashboard/data/building.json
+python dashboard/build.py --data dashboard/data/building.json \
+       --out dashboard/dist/building.html
+```
+
+`--export` writes two files: the bench payload, and `<name>.series.json`
+carrying observed-and-predicted for the leading candidates. The page reads
+the axis names, units, windows and descriptions from the payload, so a
+project's own vocabulary reaches the chart — the simplex corners read
+SENSOR BURDEN and EXPLAINABILITY for the appliances example, because that
+is what its manifest calls them.
+
+Charts export as vector SVG, with fonts embedded and text left as text, for
+figures that go in a paper.
+
 ## Checking it
 
 ```
+python -m pytest                         # 92 tests, ~16s, fits no model
+
 python framework/verify_examples.py      # 3 examples, manifests + adapters + plugins
 python framework/test_embargo.py         # the leak measurement
 python framework/test_layering.py        # core imports no example
 python framework/verify_equivalence.py   # manifest path == hardcoded path
 ```
 
-All four run in seconds and fit no models.
+All of it runs in seconds and fits no models. The pytest suite is the one to
+wire into CI; the four scripts print human-readable reports of the same
+properties, which is what you want when one of them fails.
+
+Tests that need data an example does not ship **skip** rather than fail. The
+reservoir record is not redistributable and the appliances CSV is fetched on
+demand, so neither is present on a fresh clone — and a red suite there would
+only teach a contributor to ignore red suites.
 
 ## Status
 
-Alpha, and honest about where the edges are. `rashomon.cli` runs the core
-loop — fit per (feature set, family), score, rank. The hyperparameter
-search, bootstrap, forecast half and dashboard export are still wired to the
-reservoir example rather than driven from a manifest. The core loop is the
-part that has to be general for the claim to mean anything, so it is the
-part that is general first.
+Alpha, and specific about where the edges are.
+
+**Manifest-driven:** the core loop (fit per feature set and family, apply the
+declared transformations under an embargo, score on the selection window,
+report from the held-out one, rank), the dashboard, and the prediction
+traces behind it.
+
+**Still wired to the reservoir example:** the hyperparameter search, the
+bootstrap confidence intervals, and the forecast half — which is not in the
+manifest schema at all, so a manifest-driven bench has one use rather than
+two and the page hides the toggle accordingly.
+
+That boundary is where it is on purpose. The core loop had to be general for
+the claim to mean anything, so it was made general first. The rest is work,
+not doubt.
 
 ## Background
 
