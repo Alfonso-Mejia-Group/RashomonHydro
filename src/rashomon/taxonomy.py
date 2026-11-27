@@ -107,8 +107,10 @@ AXES: tuple = ("accuracy", "maintainability", "interpretability")
 
 METRIC_BY_NAME = {m.name: m for m in METRICS}
 
-#: Set by :func:`configure`. None means the module-level defaults above are in
-#: force, which is the Guntersville reading of the three axes.
+#: Set by :func:`configure`. None means the module-level defaults above are
+#: in force. Those defaults are ONE reading of the three axes, carried over
+#: from the project this grew out of; they are a starting point, not a
+#: recommendation. A manifest replaces them wholesale, names included.
 ACTIVE_MANIFEST = None
 
 

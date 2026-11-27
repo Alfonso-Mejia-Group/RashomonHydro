@@ -1,9 +1,9 @@
 """Plugin resolution: a `builtin:` or `module:Object` name -> the thing itself.
 
-PROTOTYPE. The builtin table points at the functions already in
-src/guntersville/, so the manifest path and the hardcoded path run the SAME
-code. That is the point: this prototype is meant to prove equivalence, not to
-reimplement anything.
+The builtin table points at the implementations in this package, so a
+manifest and a direct call run the SAME code. That is deliberate: resolving
+a name must not quietly select a second implementation that drifts from the
+first.
 
 Third-party plugins resolve two ways:
 
