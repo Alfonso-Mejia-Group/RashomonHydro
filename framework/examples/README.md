@@ -79,59 +79,76 @@ None of the three covers for the others.
 
 ## What the appliances example actually shows
 
-Fitted on raw contemporaneous sensors, held-out window April 20 to May 27:
+Held-out window April 20 to May 27, with the manifest's moving averages
+applied and its embargo enforced. The headline is a negative result and is
+reported as one:
 
 | | RMSE |
 |---|---|
 | weekday-hour reference | **89.6 Wh** |
 | train mean (a dumber baseline) | 90.1 Wh |
-| Ridge, 24 sensors | 96.1 Wh — skill **−0.149** |
-| RandomForest, 24 sensors | 169.2 Wh — skill **−2.564** |
+| Ridge, 24 raw sensors | 96.1 Wh — skill **−0.149** |
+| RandomForest, 24 raw sensors | 169.2 Wh — skill **−2.564** |
 
-**Nothing beats a weekly average.** Every `level_skill` clips to zero, and
-RandomForest is nearly three times worse than doing almost nothing. A
-leaderboard ranking these models against *each other* would have put
-`RandomForest - indoor_weather` on top and said nothing about that — which
+**Almost nothing beats a weekly average.** Smoothing helps a little — Ridge
+on the 1-hour-averaged sensor sets reaches skill 0.015, the only positive
+value in 24 candidates — and that is the honest size of the effect. A
+leaderboard ranking these models against *each other* would have crowned
+RandomForest while it was three times worse than doing nearly nothing, which
 is the case for scoring against a reference rather than a peer group.
 
-Part of this is a real limitation and is named as such: `run_manifest.py`
-**does not apply the manifest's `transformations`**, so there are no lagged
-or smoothed inputs. The published work on this dataset uses them. See the
-runner's docstring for why they are left undone rather than approximated —
-briefly, moving averages are what size the embargo, and adding them without
-it would buy better numbers by breaking the discipline.
+### The decoys are declined, three times over
 
-The decoys still land. Adding `rv1` and `rv2` to the 24-sensor set:
+`rv1` and `rv2` are the dataset's own planted random columns. Each pair below
+is the same feature set with and without them:
 
 | | accuracy | sensor_burden | overall |
 |---|---|---|---|
-| `RandomForest - indoor_weather` | 0.273 | 0.367 | **0.362** |
-| `RandomForest - indoor_decoys` | 0.266 | 0.333 | 0.347 |
+| `indoor_weather` | 0.271 | 0.536 | **0.420** |
+| `indoor_decoys` | 0.270 | 0.522 | 0.415 |
+| `indoor_weather+ma24r` | 0.341 | 0.362 | **0.387** |
+| `indoor_decoys+ma24r` | 0.337 | 0.333 | 0.376 |
+| `indoor_weather+ma1r` | 0.288 | 0.362 | **0.366** |
+| `indoor_decoys+ma1r` | 0.295 | 0.333 | 0.359 |
 
-Two columns of documented noise: accuracy unchanged, burden down, overall
-down. The framework declines them, which is the whole job.
+Accuracy moves by at most 0.007 either way; sensor burden falls every time;
+overall falls every time. Three independent replications on real
+third-party data, with decoys this project did not plant.
 
-## The result the building example is built to produce
+### The most accurate candidate is not selected
 
-Averaged over model families, on the held-out window:
+`indoor_weather+ma24r` has the best accuracy score in the pool at 0.341 and
+ranks **ninth of twelve**. The winner, `weather_only+ma24r`, scores 0.245 on
+accuracy and wins on 12 inputs instead of 48. Whether that trade is right
+depends on what the building operator is optimising — which is the point.
+The weights are an input, not a detail.
 
-| feature set | level_skill | peak_skill | drift | sensors | **overall** |
-|---|---|---|---|---|---|
-| `with_badge` | **0.318** | **0.592** | 0.379 | 5 | 0.440 |
-| `weather_schedule` | 0.315 | 0.581 | 0.512 | 4 | 0.493 |
-| `weather_only` | 0.127 | 0.153 | **0.900** | **3** | **0.498** |
+## Transformations and the embargo
 
-`badge_count` is a door-badge reader that tracks occupancy closely until the
-building switches to phone entry partway through the held-out window, after
-which it reads about a fifth of its former value while occupancy is unchanged.
-A model given it is even on accuracy with one that is not, and loses a third
-of its drift score: accurate, and a liability to operate. That is the case
-goal-directed selection exists for, and no accuracy leaderboard shows it.
+`run_manifest.py` applies each manifest's `moving_average_hours` and
+`alignment`, expanding every feature set into one variant per combination
+and keeping the untransformed original, because "no smoothing" is a real
+candidate.
 
-The last row is the sharper one. `weather_only` is far the worst on accuracy
-and wins overall, because three sensors and a drift score of 0.9 outweigh the
-gap under these weights. Whether that is *right* depends on what the operator
-is optimising — which is the point. The weights are an input, not a detail.
+It applies the embargo at the same time, because the two are one decision. A
+moving average is a window; a window near a split boundary reaches across
+it; the embargo is the width of that reach. `framework/test_embargo.py`
+measures it rather than asserting it — a step function goes through the
+transform and any pre-boundary row that comes out non-zero has demonstrably
+seen across the boundary:
+
+```
+centre ma=72    leak reaches back  36 h    embargo 36 h    0 h remain after
+centre ma=336   leak reaches back 168 h    embargo 168 h   0 h remain after
+right  ma=72    causal, no leak at all
+```
+
+Right-aligned windows are causal and need no embargo; interpolation is
+bidirectional and adds its gap limit to every case regardless of alignment.
+
+```
+python framework/test_embargo.py
+```
 
 ## Writing your own
 
