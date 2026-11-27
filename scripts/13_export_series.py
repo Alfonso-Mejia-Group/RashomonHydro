@@ -40,13 +40,13 @@ warnings.filterwarnings("ignore")
 import numpy as np                                            # noqa: E402
 import pandas as pd                                           # noqa: E402
 
-from guntersville import complexity as cx                     # noqa: E402
+from rashomon import complexity as cx                     # noqa: E402
 from guntersville import config as cfg                        # noqa: E402
 from guntersville import data as gdata                        # noqa: E402
 from guntersville import features as feat                     # noqa: E402
-from guntersville import repository as repo                   # noqa: E402
-from guntersville import scoring as sc                        # noqa: E402
-from guntersville import taxonomy as tx                       # noqa: E402
+from rashomon import repository as repo                   # noqa: E402
+from rashomon import scoring as sc                        # noqa: E402
+from rashomon import taxonomy as tx                       # noqa: E402
 
 BENCH = ROOT / "dashboard" / "data" / "bench.json"
 OUT = ROOT / "dashboard" / "data" / "series.json"

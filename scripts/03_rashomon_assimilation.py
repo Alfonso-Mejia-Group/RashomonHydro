@@ -31,13 +31,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import numpy as np
 import pandas as pd
 
-from guntersville import complexity as cx
+from rashomon import complexity as cx
 from guntersville import config as cfg
 from guntersville import data as gdata
 from guntersville import features as feat
-from guntersville import metrics as gm
-from guntersville import rashomon as rash
-from guntersville.models import (
+from rashomon import metrics as gm
+from rashomon import sets as rash
+from rashomon.models import (
     GaussianGLM,
     GaussprLinear,
     PrincipalComponentRegression,

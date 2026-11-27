@@ -34,27 +34,27 @@ from typing import Any, Callable
 #
 _BUILTIN_METRICS: dict[str, dict[str, Any]] = {
     "skill_vs_reference": {
-        "kind": "prediction", "impl": "guntersville.scoring:level_skill",
+        "kind": "prediction", "impl": "rashomon.scoring:level_skill",
         "doc": "1 - MSE/MSE_ref, clipped at 0. `subset` selects rows first."},
     "shape_skill": {
-        "kind": "prediction", "impl": "guntersville.scoring:shape_skill",
+        "kind": "prediction", "impl": "rashomon.scoring:shape_skill",
         "doc": "Peak timing and magnitude agreement over rolling windows."},
     "crps_skill": {
-        "kind": "prediction", "impl": "guntersville.scoring:crps_skill",
+        "kind": "prediction", "impl": "rashomon.scoring:crps_skill",
         "doc": "CRPS against the reference; probabilistic models only."},
     "drift_robustness": {
-        "kind": "model", "impl": "guntersville.scoring:drift_robustness",
+        "kind": "model", "impl": "rashomon.scoring:drift_robustness",
         "doc": "Last month's skill over the first month's, one fit."},
     "input_loss_robustness": {
-        "kind": "model", "impl": "guntersville.scoring:input_loss_robustness",
+        "kind": "model", "impl": "rashomon.scoring:input_loss_robustness",
         "doc": "Worst-case skill with one input withheld; marginalised where "
                "the model admits it, mean-substituted otherwise."},
     "distinct_sensors": {
-        "kind": "model", "impl": "guntersville.complexity:distinct_sensors",
+        "kind": "model", "impl": "rashomon.complexity:distinct_sensors",
         "doc": "Count of physical sensors. Lower is better, and POOL-RELATIVE "
                "-- the only metric normalised against the candidate pool."},
     "attribution_concentration": {
-        "kind": "model", "impl": "guntersville.scoring:feature_attribution",
+        "kind": "model", "impl": "rashomon.scoring:feature_attribution",
         "doc": "Share of attribution carried by few inputs; exact for linear."},
     "assigned": {
         "kind": "assigned", "impl": None,
@@ -62,7 +62,7 @@ _BUILTIN_METRICS: dict[str, dict[str, Any]] = {
                "assigned_per_family set, so it is never mistaken for a "
                "measurement."},
     "hour_of_year_climatology": {
-        "kind": "reference", "impl": "guntersville.scoring:climatology_baseline",
+        "kind": "reference", "impl": "rashomon.scoring:climatology_baseline",
         "doc": "Hour-of-year mean from the training partition, interpolated "
                "across gaps."},
 }

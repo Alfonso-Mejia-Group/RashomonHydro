@@ -2,7 +2,7 @@
 
 A generalisation that quietly changes the configuration is worse than no
 generalisation, because the results move and nobody knows why. This compares
-the manifest's view against `guntersville.taxonomy` and
+the manifest's view against `rashomon.taxonomy` and
 `scripts/11_export_dashboard_data.py` field by field, and fails loudly on any
 difference.
 
@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT))
 
 from framework import manifest as mf          # noqa: E402
 from framework import registry as reg         # noqa: E402
-from guntersville import taxonomy as tx       # noqa: E402
+from rashomon import taxonomy as tx       # noqa: E402
 
 
 def _hardcoded_windows() -> dict:
@@ -81,7 +81,7 @@ def main() -> int:
               f"{str(s.native_unit_interval):<8}{d['kind']}{flag}")
 
     # --- models ----------------------------------------------------------- #
-    from guntersville import repository as repo
+    from rashomon import repository as repo
     hard_models = sorted(c.name for c in repo.build_repository())
     soft_models = sorted({n for s in man.models for n in reg.resolve_models(s)})
     if hard_models != soft_models:

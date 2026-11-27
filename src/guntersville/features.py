@@ -21,7 +21,7 @@ from dataclasses import dataclass
 import pandas as pd
 
 from . import config as cfg
-from .rcompat import r_round, roll_mean, roll_mean_time
+from rashomon.rcompat import r_round, roll_mean, roll_mean_time
 
 
 @dataclass

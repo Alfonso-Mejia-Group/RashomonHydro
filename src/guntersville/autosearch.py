@@ -21,8 +21,8 @@ from itertools import product
 import numpy as np
 import pandas as pd
 
-from . import metrics as gm
-from . import rashomon as rash
+from rashomon import metrics as gm
+from rashomon import sets as rash
 from .availability import FORECAST, DataInventory
 from .framework import (
     Criteria,
@@ -31,7 +31,7 @@ from .framework import (
     _build_rationale,
     evaluate_candidates,
 )
-from .models import GaussianGLM
+from rashomon.models import GaussianGLM
 
 
 # --------------------------------------------------------------------------- #

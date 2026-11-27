@@ -45,7 +45,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 #: Reused rather than rewritten. A second implementation of a rolling mean is
 #: a second set of edge cases, and this one is already tested against the R
 #: original and handles gaps by DURATION rather than by row count.
-from guntersville.rcompat import roll_mean_time   # noqa: E402
+from rashomon.rcompat import roll_mean_time   # noqa: E402
 
 
 def step_hours(when: pd.Series) -> float:

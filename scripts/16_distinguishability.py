@@ -14,7 +14,7 @@ from pathlib import Path
 spec = importlib.util.spec_from_file_location("bench", "scripts/15_export_forecast_bench.py")
 bm = importlib.util.module_from_spec(spec); spec.loader.exec_module(bm)
 from guntersville import gfs as g, forecast as F, config as cfg
-from guntersville.repository import build_repository
+from rashomon.repository import build_repository
 
 TOP_N = 20
 DRAWS = 4000

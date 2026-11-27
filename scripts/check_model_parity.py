@@ -14,8 +14,9 @@ import numpy as np
 import pandas as pd
 
 from guntersville import config as cfg
-from guntersville import data as gdata, features as feat, metrics as gm
-from guntersville.models import GaussprLinear, GaussianGLM
+from guntersville import data as gdata, features as feat
+from rashomon import metrics as gm
+from rashomon.models import GaussprLinear, GaussianGLM
 
 pd.set_option("display.width", 240)
 

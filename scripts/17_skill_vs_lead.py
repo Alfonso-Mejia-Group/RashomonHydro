@@ -49,13 +49,13 @@ spec.loader.exec_module(bm)
 from guntersville import config as cfg                    # noqa: E402
 from guntersville import forecast as F                    # noqa: E402
 from guntersville import gfs as g                         # noqa: E402
-from guntersville.repository import build_repository      # noqa: E402
+from rashomon.repository import build_repository      # noqa: E402
 
 # Reference categorical slots 1-3. Validated, not chosen by eye:
 #   node scripts/validate_palette.js "#2a78d6,#eb6834,#1baf7a" --mode light
 #   -> all six checks pass; worst adjacent CVD dE 9.2 (deutan), normal 27.6
 BLUE, ORANGE, AQUA = "#2a78d6", "#eb6834", "#1baf7a"
-from guntersville import figure_style as fstyle
+from rashomon import figure_style as fstyle
 INK, INK_2, GRID = fstyle.INK, fstyle.INK_2, fstyle.GRID
 OUT = ROOT / "docs" / "figures"
 
@@ -112,7 +112,7 @@ def main() -> int:
     # ---- figure ----------------------------------------------------------- #
     # This style used to live here, inline, and nowhere else -- so the one
     # figure this script makes was styled and the other two producers were
-    # not. It now comes from guntersville.figure_style, which also sets the
+    # not. It now comes from rashomon.figure_style, which also sets the
     # PDF and SVG font types a journal requires.
     fstyle.apply()
     fig, ax = plt.subplots(figsize=(6.4, 3.8))

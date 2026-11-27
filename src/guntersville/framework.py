@@ -38,12 +38,12 @@ from itertools import product
 import numpy as np
 import pandas as pd
 
-from . import complexity as cx
-from . import interpret as ip
-from . import metrics as gm
-from . import rashomon as rash
+from rashomon import complexity as cx
+from rashomon import interpret as ip
+from rashomon import metrics as gm
+from rashomon import sets as rash
 from .availability import ASSIMILATION, FORECAST, DataInventory
-from .models import (
+from rashomon.models import (
     GaussianGLM,
     GaussprLinear,
     PrincipalComponentRegression,

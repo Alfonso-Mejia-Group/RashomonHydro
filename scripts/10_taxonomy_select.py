@@ -22,14 +22,14 @@ import numpy as np
 import pandas as pd
 
 from guntersville import availability as av
-from guntersville import complexity as cx
+from rashomon import complexity as cx
 from guntersville import config as cfg
 from guntersville import data as gdata
 from guntersville import features as feat
-from guntersville import scoring as sc
-from guntersville import taxonomy as tx
-from guntersville import taxonomy_plot as txp
-from guntersville.models import (
+from rashomon import scoring as sc
+from rashomon import taxonomy as tx
+from rashomon import taxonomy_plot as txp
+from rashomon.models import (
     GaussianGLM,
     GaussprLinear,
     PrincipalComponentRegression,

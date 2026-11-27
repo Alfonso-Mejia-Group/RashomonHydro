@@ -15,7 +15,7 @@ import pandas as pd
 from guntersville import availability as av
 from guntersville import config as cfg
 from guntersville import data as gdata
-from guntersville import report as rpt
+from rashomon import report as rpt
 from guntersville.autosearch import auto_recommend
 from guntersville.framework import Criteria, SearchSpace
 

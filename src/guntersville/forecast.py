@@ -34,7 +34,7 @@ import numpy as np
 import pandas as pd
 
 from . import config as cfg
-from . import metrics as gm
+from rashomon import metrics as gm
 
 
 # --------------------------------------------------------------------------- #

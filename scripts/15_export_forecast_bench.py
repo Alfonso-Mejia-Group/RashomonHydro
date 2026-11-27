@@ -38,8 +38,8 @@ import pandas as pd                                       # noqa: E402
 from guntersville import config as cfg                    # noqa: E402
 from guntersville import forecast as F                    # noqa: E402
 from guntersville import gfs as ggfs                      # noqa: E402
-from guntersville import metrics as gm                    # noqa: E402
-from guntersville.repository import build_repository      # noqa: E402
+from rashomon import metrics as gm                    # noqa: E402
+from rashomon.repository import build_repository      # noqa: E402
 
 BENCH = ROOT / "dashboard" / "data" / "bench.json"
 SERIES = ROOT / "dashboard" / "data" / "forecast_series.json"
@@ -523,7 +523,7 @@ def main() -> int:
 
     bench = json.loads(BENCH.read_text(encoding="utf8"))
     bench["uses"]["forecast"] = {"candidates": candidates, "problems": {}}
-    from guntersville import provenance as _pv
+    from rashomon import provenance as _pv
     bench["forecast_provenance"] = _pv.stamp(seed=0)
     bench["forecast_windows"] = {
         "interim": False,

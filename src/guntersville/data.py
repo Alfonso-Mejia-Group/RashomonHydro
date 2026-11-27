@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 
 from . import config as cfg
-from .rcompat import (
+from rashomon.rcompat import (
     cfs_to_cms,
     degf_to_degc,
     ft_to_m,

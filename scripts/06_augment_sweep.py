@@ -9,7 +9,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import numpy as np, pandas as pd
-from guntersville import complexity as cx, config as cfg, features as feat
+from guntersville import config as cfg, features as feat
+from rashomon import complexity as cx
 
 d = pd.read_csv(cfg.OUTPUT_DIR / "rashomon_assimilation.csv")
 

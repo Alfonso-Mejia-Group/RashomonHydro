@@ -12,7 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import numpy as np
 import pandas as pd
 
-from guntersville import config as cfg, data as gdata, features as feat, metrics as gm, tune
+from guntersville import config as cfg, data as gdata, features as feat, tune
+from rashomon import metrics as gm
 
 pd.set_option("display.width", 240)
 

@@ -4,7 +4,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import numpy as np, pandas as pd
-from guntersville import config as cfg, rashomon as rash
+from guntersville import config as cfg
+from rashomon import sets as rash
 pd.set_option("display.width", 260)
 
 d = pd.read_csv(cfg.OUTPUT_DIR / "rashomon_assimilation.csv")
