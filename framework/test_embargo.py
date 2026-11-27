@@ -22,9 +22,14 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+_ROOT = Path(__file__).resolve().parents[1]
+# src/ as well as the root: the package lives under src/ and this
+# script is repository tooling, meant to run in a checkout whether or
+# not anyone has installed anything.
+sys.path.insert(0, str(_ROOT / "src"))
+sys.path.insert(0, str(_ROOT))
 
-from framework import transforms as tf    # noqa: E402
+from rashomon import transforms as tf    # noqa: E402
 
 TZ = "UTC"
 BOUNDARY = pd.Timestamp("2023-07-01", tz=TZ)

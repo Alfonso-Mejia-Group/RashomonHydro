@@ -71,7 +71,7 @@ DECOYS = ["rv1", "rv2"]
 
 
 class AppliancesSource:
-    """Satisfies the DataSource protocol in framework/protocols.py."""
+    """Satisfies the DataSource protocol in src/rashomon/protocols.py."""
 
     def __init__(self, csv: str | None = None):
         self.csv = Path(csv) if csv else DEFAULT_CSV

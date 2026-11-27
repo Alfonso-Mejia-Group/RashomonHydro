@@ -1,0 +1,482 @@
+"""Model implementations matching the caret/kernlab/pls methods used in the R.
+
+caret dispatches to kernlab for ``svmLinear`` and ``gaussprLinear``, and both of
+those scale internally.  Reproducing that scaling is not optional: kernlab
+standardises X *and* y, so an SVR ``epsilon`` of 0.1 is 0.1 standard deviations
+of the target (~0.8 degC here), not 0.1 degC.  Fitting sklearn's SVR on raw
+values would silently change the model.
+
+Each class exposes the sklearn ``fit``/``predict`` interface so they can be
+dropped into the shared trial harness.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+from sklearn.base import BaseEstimator, RegressorMixin
+from sklearn.decomposition import PCA
+from sklearn.linear_model import LinearRegression
+from sklearn.svm import SVR
+
+
+# --------------------------------------------------------------------------- #
+# Scaling shared by the kernlab models
+# --------------------------------------------------------------------------- #
+
+class _Scaler:
+    """kernlab's ``scaled=TRUE``: centre and scale by the n-1 standard deviation.
+
+    Constant columns are passed through unscaled, as kernlab does (it drops them
+    from the scaling set rather than dividing by zero).
+    """
+
+    def fit(self, a: np.ndarray) -> "_Scaler":
+        a = np.asarray(a, dtype="float64")
+        self.center_ = a.mean(axis=0)
+        sd = a.std(axis=0, ddof=1)
+        sd = np.where((sd == 0) | ~np.isfinite(sd), 1.0, sd)
+        self.scale_ = sd
+        return self
+
+    def transform(self, a: np.ndarray) -> np.ndarray:
+        return (np.asarray(a, dtype="float64") - self.center_) / self.scale_
+
+    def inverse(self, a: np.ndarray) -> np.ndarray:
+        return np.asarray(a, dtype="float64") * self.scale_ + self.center_
+
+    def fit_transform(self, a: np.ndarray) -> np.ndarray:
+        return self.fit(a).transform(a)
+
+
+# --------------------------------------------------------------------------- #
+# kernlab::gausspr with vanilladot
+# --------------------------------------------------------------------------- #
+
+class GaussprLinear(BaseEstimator, RegressorMixin):
+    """Gaussian process regression with a dot-product (linear) kernel.
+
+    With ``vanilladot`` the covariance is ``k(x, x') = <x, x'>``, which reduces
+    the GP to Bayesian linear regression -- the property the paper leans on for
+    interpretability ("a canonical notion of attribution").
+
+    Fit, on standardised X and y::
+
+        K     = Xs Xs^T
+        alpha = (K + var I)^-1 ys
+        mu(x*) = k(x*, Xs) alpha
+
+    Posterior variance::
+
+        v(x*) = k(x*, x*) - k(x*, Xs) (K + var I)^-1 k(Xs, x*)
+
+    Parameters
+    ----------
+    var
+        Observation-noise variance on the standardised target.  kernlab's
+        ``gausspr`` default is 1, and the R scripts never override it.  This
+        value was confirmed empirically, not from the docs: ``var=1``
+        reproduces the saved R metrics to all printed digits on two independent
+        feature sets, while ``var=0.001`` collapses the model to ordinary least
+        squares.  The regularisation is doing real work -- at ``var=1`` the test
+        RMSE on ``manual_selection`` is 0.6199 against OLS's 0.6508.
+    """
+
+    def __init__(self, var: float = 1.0, solver: str = "auto"):
+        self.var = var
+        self.solver = solver
+
+    def fit(self, X, y):
+        X = np.asarray(X, dtype="float64")
+        y = np.asarray(y, dtype="float64").ravel()
+
+        self.x_scaler_ = _Scaler().fit(X)
+        self.y_scaler_ = _Scaler().fit(y.reshape(-1, 1))
+        Xs = self.x_scaler_.transform(X)
+        ys = self.y_scaler_.transform(y.reshape(-1, 1)).ravel()
+
+        n, p = Xs.shape
+        solver = self.solver
+        if solver == "auto":
+            # The dual costs O(n^3) and O(n^2) memory; the primal costs O(np^2).
+            # With n in the tens of thousands and p < 40 the dual is infeasible,
+            # and the two are algebraically identical for a dot-product kernel.
+            solver = "dual" if n <= max(p, 2000) else "primal"
+        self.solver_ = solver
+
+        if solver == "dual":
+            K = Xs @ Xs.T
+            K[np.diag_indices_from(K)] += self.var
+            self.L_ = np.linalg.cholesky(K)
+            self.alpha_ = _cho_solve(self.L_, ys)
+            self.X_train_ = Xs
+        else:
+            # Primal (weight-space) form.  For k(x, x') = <x, x'> the GP is
+            # Bayesian linear regression with a unit-variance prior, so by the
+            # push-through identity
+            #     Xs^T (Xs Xs^T + vI)^-1 = (Xs^T Xs + vI)^-1 Xs^T
+            # and by Woodbury
+            #     I - Xs^T (Xs Xs^T + vI)^-1 Xs = v (Xs^T Xs + vI)^-1
+            # giving identical mean and variance at O(np^2 + p^3).
+            A = Xs.T @ Xs
+            A[np.diag_indices_from(A)] += self.var
+            self.A_chol_ = np.linalg.cholesky(A)
+            self.w_ = _cho_solve(self.A_chol_, Xs.T @ ys)
+            self.X_train_ = None
+
+        # Correlation structure of the standardised inputs, so a missing input
+        # can be marginalised CONDITIONALLY on the ones still present rather
+        # than against its marginal prior.  With collinear inputs the difference
+        # is large: treating a sensor correlated 0.99 with its neighbours as
+        # independent inflates the interval by roughly an order of magnitude.
+        self.input_cov_ = (Xs.T @ Xs) / max(n - 1, 1)
+        self.n_train_ = n
+        self.n_features_in_ = p
+        return self
+
+    def predict(self, X):
+        Xs = self.x_scaler_.transform(np.asarray(X, dtype="float64"))
+        if self.solver_ == "dual":
+            mu_s = (Xs @ self.X_train_.T) @ self.alpha_
+        else:
+            mu_s = Xs @ self.w_
+        return self.y_scaler_.inverse(mu_s.reshape(-1, 1)).ravel()
+
+    def predict_sd(self, X, include_noise: bool = False) -> np.ndarray:
+        """Posterior standard deviation, in the ORIGINAL units of y (degC).
+
+        This is the quantity the R script computes as::
+
+            variance_pre  <- predict(model, newdata, type="sdeviation")
+            variance_final <- variance_pre - model@scaling$y.scale$`scaled:center`
+
+        kernlab un-scales the deviation with the full affine map
+        (``sd * scale + center``); subtracting the centre removes the spurious
+        offset, leaving ``sd * scale``.  We return that directly.
+
+        Parameters
+        ----------
+        include_noise
+            ``False`` (default, matching the R) returns the uncertainty of the
+            latent mean.  ``True`` adds the observation noise to give a genuine
+            predictive interval for a new observation.
+        """
+        Xs = self.x_scaler_.transform(np.asarray(X, dtype="float64"))
+        if self.solver_ == "dual":
+            k_star = Xs @ self.X_train_.T              # (m, n)
+            v = _cho_solve_mat(self.L_, k_star.T)      # (n, m)
+            prior = np.einsum("ij,ij->i", Xs, Xs)      # diag of k(x*, x*)
+            var_s = prior - np.einsum("ij,ji->i", k_star, v)
+        else:
+            # Woodbury equivalent: v * x*^T (Xs^T Xs + vI)^-1 x*
+            z = _cho_solve_mat(self.A_chol_, Xs.T)     # (p, m)
+            var_s = self.var * np.einsum("ij,ji->i", Xs, z)
+        if include_noise:
+            var_s = var_s + self.var
+        var_s = np.clip(var_s, 0.0, None)
+        return np.sqrt(var_s) * self.y_scaler_.scale_[0]
+
+    def predict_interval(self, X, z: float = 1.959963985, include_noise: bool = True):
+        """Mean and symmetric interval.
+
+        The R uses ``z = 2``; the default here is the exact 95% normal quantile.
+        Pass ``z=2.0, include_noise=False`` to reproduce the original figures.
+        """
+        mu = self.predict(X)
+        sd = self.predict_sd(X, include_noise=include_noise)
+        return mu, mu - z * sd, mu + z * sd
+
+    def predict_with_missing(self, X, missing=None, include_noise: bool = False,
+                             conditional: bool = True):
+        """Predict with some inputs unavailable, marginalising them out exactly.
+
+        Standard GP regression has no general answer for a missing input -- the
+        kernel needs a value.  With a **dot-product kernel** it does, because the
+        GP is then Bayesian linear regression and the missing dimension can be
+        integrated out in closed form.
+
+        On standardised inputs a missing ``x_j`` has prior ``N(0, 1)``, so
+
+            E[mu]   = sum_{k present} w_k x_k          (the missing term drops)
+            Var[mu] = Var_present + sum_{j missing} w_j^2
+
+        The prediction degrades toward the conditional mean and the interval
+        widens by exactly the amount of signal that was lost.  No imputation, no
+        silent substitution -- the model reports that it knows less.
+
+        This is an operational argument for the linear kernel, not only a
+        parsimony one: a non-linear kernel has no closed form here and would
+        need imputation, which fabricates a value and leaves the interval
+        unchanged, i.e. confidently wrong.
+
+        Parameters
+        ----------
+        missing
+            Column names or integer indices unavailable at prediction time.
+            Alternatively leave them as NaN in ``X`` and they are detected.
+        conditional
+            Marginalise over ``p(x_missing | x_observed)`` (default) rather than
+            the marginal prior.  This matters whenever inputs are correlated:
+            the ten depth-string sensors here are pairwise correlated 0.995 to
+            0.9999, so the prior treats a lost sensor as far more informative
+            than it is and over-widens the interval by roughly 8x.  The
+            conditional form uses what the surviving sensors already imply.
+
+        Returns
+        -------
+        (mean, sd) in the original units of y.
+        """
+        X = pd.DataFrame(X) if not isinstance(X, pd.DataFrame) else X
+        values = X.to_numpy(dtype="float64")
+
+        idx = set()
+        if missing is not None:
+            cols = list(X.columns)
+            for m in missing:
+                idx.add(cols.index(m) if isinstance(m, str) else int(m))
+        nan_cols = np.flatnonzero(np.isnan(values).all(axis=0))
+        idx.update(int(i) for i in nan_cols)
+        idx = sorted(idx)
+
+        # Standardise, then zero the missing columns: zero IS the prior mean of
+        # a standardised input, so this is marginalisation, not imputation.
+        Xs = self.x_scaler_.transform(np.nan_to_num(values, nan=0.0))
+        if idx:
+            Xs[:, idx] = 0.0
+
+        w = self.w_ if self.solver_ == "primal" else self.X_train_.T @ self.alpha_
+        mu_s = Xs @ w
+
+        if self.solver_ == "primal":
+            z = _cho_solve_mat(self.A_chol_, Xs.T)
+            var_s = self.var * np.einsum("ij,ji->i", Xs, z)
+        else:
+            k_star = Xs @ self.X_train_.T
+            v = _cho_solve_mat(self.L_, k_star.T)
+            var_s = (np.einsum("ij,ij->i", Xs, Xs)
+                     - np.einsum("ij,ji->i", k_star, v))
+
+        if idx:
+            if conditional and len(idx) < Xs.shape[1]:
+                # Marginalise over p(x_missing | x_observed).  For jointly
+                # Gaussian standardised inputs this is closed form:
+                #   E[x_m | x_o]   = S_mo S_oo^-1 x_o
+                #   Cov[x_m | x_o] = S_mm - S_mo S_oo^-1 S_om
+                # The conditional mean shifts the prediction back toward what
+                # the surviving inputs imply, and the conditional covariance --
+                # not the prior -- sets the added variance.
+                obs = [j for j in range(Xs.shape[1]) if j not in set(idx)]
+                S = self.input_cov_
+                S_oo = S[np.ix_(obs, obs)]
+                S_mo = S[np.ix_(idx, obs)]
+                S_mm = S[np.ix_(idx, idx)]
+                # Ridge for numerical safety; the inputs here are near-singular.
+                S_oo = S_oo + 1e-10 * np.eye(len(obs))
+                gain = np.linalg.solve(S_oo, S_mo.T).T          # S_mo S_oo^-1
+                mu_s = mu_s + (Xs[:, obs] @ gain.T) @ w[idx]
+                cond_cov = S_mm - gain @ S_mo.T
+                var_s = var_s + float(w[idx] @ cond_cov @ w[idx])
+            else:
+                # Prior marginalisation: standardised inputs have variance 1.
+                var_s = var_s + float(np.sum(w[idx] ** 2))
+        if include_noise:
+            var_s = var_s + self.var
+
+        var_s = np.clip(var_s, 0.0, None)
+        mean = self.y_scaler_.inverse(mu_s.reshape(-1, 1)).ravel()
+        sd = np.sqrt(var_s) * self.y_scaler_.scale_[0]
+        return mean, sd
+
+    @property
+    def coef_(self) -> np.ndarray:
+        """Equivalent linear weights, in standardised-X / standardised-y units.
+
+        Because the kernel is a plain dot product, the GP mean is linear:
+        ``mu_s(x) = <x_s, w>``.  These are the attributions the interpretability
+        argument rests on.
+        """
+        return self.X_train_.T @ self.alpha_ if self.solver_ == "dual" else self.w_
+
+    def coef_original_units(self) -> np.ndarray:
+        """Linear weights expressed as d(y in degC) / d(x in native units)."""
+        return self.coef_ * self.y_scaler_.scale_[0] / self.x_scaler_.scale_
+
+
+def _cho_solve(L: np.ndarray, b: np.ndarray) -> np.ndarray:
+    return np.linalg.solve(L.T, np.linalg.solve(L, b))
+
+
+def _cho_solve_mat(L: np.ndarray, B: np.ndarray) -> np.ndarray:
+    return np.linalg.solve(L.T, np.linalg.solve(L, B))
+
+
+# --------------------------------------------------------------------------- #
+# kernlab::ksvm epsilon-SVR with vanilladot
+# --------------------------------------------------------------------------- #
+
+class SvmLinear(BaseEstimator, RegressorMixin):
+    """Linear epsilon-SVR with kernlab's scaling conventions.
+
+    caret's recipe is ``preProcess="scale"`` followed by ksvm's own
+    ``scaled=TRUE``.  Composing them (divide by sd, then centre and scale the
+    result) is algebraically identical to standardising once, which is what we
+    do.  The important consequence is that ``epsilon`` and ``C`` act on
+    standardised y.
+    """
+
+    def __init__(self, C: float = 1.0, epsilon: float = 0.1, tol: float = 1e-3,
+                 max_iter: int = -1):
+        self.C = C
+        self.epsilon = epsilon
+        self.tol = tol
+        self.max_iter = max_iter
+
+    def fit(self, X, y):
+        X = np.asarray(X, dtype="float64")
+        y = np.asarray(y, dtype="float64").ravel()
+        self.x_scaler_ = _Scaler().fit(X)
+        self.y_scaler_ = _Scaler().fit(y.reshape(-1, 1))
+        Xs = self.x_scaler_.transform(X)
+        ys = self.y_scaler_.transform(y.reshape(-1, 1)).ravel()
+
+        self.model_ = SVR(kernel="linear", C=self.C, epsilon=self.epsilon,
+                          tol=self.tol, max_iter=self.max_iter)
+        self.model_.fit(Xs, ys)
+        self.n_features_in_ = X.shape[1]
+        return self
+
+    def predict(self, X):
+        Xs = self.x_scaler_.transform(np.asarray(X, dtype="float64"))
+        return self.y_scaler_.inverse(self.model_.predict(Xs).reshape(-1, 1)).ravel()
+
+    @property
+    def n_support_(self) -> int:
+        """Support-vector count -- the R logs this as ``svr_nSV``."""
+        return int(self.model_.support_.shape[0])
+
+    @property
+    def intercept_scaled_(self) -> float:
+        """kernlab reports ``-b``; sklearn reports ``intercept_``."""
+        return float(self.model_.intercept_[0])
+
+
+# --------------------------------------------------------------------------- #
+# pls::pcr
+# --------------------------------------------------------------------------- #
+
+class PrincipalComponentRegression(BaseEstimator, RegressorMixin):
+    """Principal components regression, matching ``pls::pcr`` defaults.
+
+    ``pls::pcr`` centres X and y but does NOT scale them (``scale=FALSE``), so
+    components follow the covariance structure in native units.
+    """
+
+    def __init__(self, n_components: int = 1):
+        self.n_components = n_components
+
+    def fit(self, X, y):
+        X = np.asarray(X, dtype="float64")
+        y = np.asarray(y, dtype="float64").ravel()
+        k = int(min(self.n_components, X.shape[1], max(1, X.shape[0] - 1)))
+        self.pca_ = PCA(n_components=k)           # PCA centres, does not scale
+        scores = self.pca_.fit_transform(X)
+        self.lm_ = LinearRegression().fit(scores, y)
+        self.n_features_in_ = X.shape[1]
+        return self
+
+    def predict(self, X):
+        return self.lm_.predict(self.pca_.transform(np.asarray(X, dtype="float64")))
+
+
+# --------------------------------------------------------------------------- #
+# stats::glm, family = gaussian
+# --------------------------------------------------------------------------- #
+
+def r_aliased_columns(X: np.ndarray, tol: float = 1e-7) -> np.ndarray:
+    """Indices of columns R's ``lm`` would drop as aliased.
+
+    R fits via ``dqrdc2``, a pivoted QR that walks the columns left to right and
+    rejects any whose norm, after projecting out the columns already accepted,
+    has fallen below ``tol`` times its original norm.  Rejected columns get an
+    ``NA`` coefficient and play no part in the fit.
+
+    This matters here rather than being a pedantic detail: preprocessing defines
+    ``QT = QG + QS``, so every feature set containing the full reservoir block is
+    EXACTLY rank-deficient.  sklearn's ``LinearRegression`` uses ``lstsq``, whose
+    minimum-norm solution spreads weight across the collinear group and gives
+    visibly different metrics (up to 2.8e-2 RMSE here).  Dropping columns the way
+    R does reproduces the original results.
+    """
+    X = np.asarray(X, dtype="float64")
+    n, p = X.shape
+    original = np.linalg.norm(X, axis=0)
+    basis: list[np.ndarray] = []
+    aliased: list[int] = []
+
+    for j in range(p):
+        v = X[:, j].copy()
+        for q in basis:
+            v -= (q @ v) * q
+        norm = np.linalg.norm(v)
+        if original[j] > 0 and norm <= tol * original[j]:
+            aliased.append(j)
+        else:
+            basis.append(v / norm if norm > 0 else v)
+    return np.asarray(aliased, dtype=int)
+
+
+class GaussianGLM(BaseEstimator, RegressorMixin):
+    """A Gaussian-family GLM with the identity link is ordinary least squares.
+
+    Rank-deficient designs are handled the way R's ``lm``/``glm`` handle them:
+    aliased columns are dropped rather than given minimum-norm weights.  See
+    :func:`r_aliased_columns`.
+    """
+
+    def __init__(self, drop_aliased: bool = True, tol: float = 1e-7):
+        self.drop_aliased = drop_aliased
+        self.tol = tol
+
+    def fit(self, X, y):
+        X = np.asarray(X, dtype="float64")
+        y = np.asarray(y, dtype="float64").ravel()
+        if self.drop_aliased:
+            # R includes the intercept as the first column of the QR, so the
+            # rank test is applied to the centred design.
+            self.aliased_ = r_aliased_columns(
+                np.column_stack([np.ones(len(X)), X]), tol=self.tol
+            )
+            self.aliased_ = self.aliased_[self.aliased_ > 0] - 1
+        else:
+            self.aliased_ = np.asarray([], dtype=int)
+        self.kept_ = np.setdiff1d(np.arange(X.shape[1]), self.aliased_)
+        self.lm_ = LinearRegression().fit(X[:, self.kept_], y)
+        self.n_features_in_ = X.shape[1]
+        return self
+
+    def predict(self, X):
+        X = np.asarray(X, dtype="float64")
+        return self.lm_.predict(X[:, self.kept_])
+
+    @property
+    def intercept_(self) -> float:
+        """The R logs ``finalModel$coefficients[[1]]``, i.e. the intercept."""
+        return float(self.lm_.intercept_)
+
+    @property
+    def coef_(self) -> np.ndarray:
+        return self.lm_.coef_
+
+
+# --------------------------------------------------------------------------- #
+# Registry
+# --------------------------------------------------------------------------- #
+
+#: caret method name -> (estimator factory, tuning grid)
+#: Grids reproduce the ``tuneGrid`` arguments in the R scripts.
+MODEL_REGISTRY = {
+    "svmLinear": (SvmLinear, {"C": [10.0 ** e for e in range(-6, 0)]}),
+    "gaussprLinear": (GaussprLinear, {}),
+    "pcr": (PrincipalComponentRegression, {"n_components": None}),  # filled per-dataset
+    "glm": (GaussianGLM, {}),
+}

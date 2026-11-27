@@ -20,8 +20,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 
-from framework import manifest as mf          # noqa: E402
-from framework import registry as reg         # noqa: E402
+from rashomon import manifest as mf          # noqa: E402
+from rashomon import registry as reg         # noqa: E402
 
 EXAMPLES = [
     ROOT / "framework" / "examples" / "guntersville.yaml",
