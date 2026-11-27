@@ -27,6 +27,15 @@
 
   B.boot = function (data, series, fcseries) {
     B.DATA = data;
+
+    // The axes are a property of the PROJECT, not of this page. Adopting them
+    // here is what lets the same build serve a different domain with different
+    // names for the three concerns.
+    if (Array.isArray(data.axes) && data.axes.length === 3) {
+      B.AXES = data.axes.map(a => a.name);
+      B.state.axis = {};
+      data.axes.forEach(a => { B.state.axis[a.name] = a.weight * 3; });
+    }
     B.SERIES = series || null;
     B.FCSERIES = fcseries || null;
 
@@ -76,20 +85,27 @@
     });
 
     const w = B.DATA.windows;
+    const eb = document.getElementById("project-eyebrow");
+    if (eb) {
+      const pr = B.DATA.project || {};
+      eb.textContent = pr.title || pr.name || "";
+    }
+
     document.getElementById("provenance").innerHTML =
       "<span><b>generated</b> " + B.esc(B.DATA.generated) + "</span>" +
       "<span><b>fit</b> → " + B.esc(w.train_end) + "</span>" +
       "<span><b>ranked on</b> " + B.esc(w.select_start || w.train_end) + " → " + B.esc(w.select_end || w.test_start) + "</span>" +
       "<span><b>held out</b> " + B.esc(w.test_start) + " → " + B.esc(w.test_end) + "</span>" +
-      "<span><b>acceptance</b> " + B.DATA.acceptance_mse + " °C² MSE</span>";
+      "<span><b>acceptance</b> " + B.DATA.acceptance_mse + " MSE</span>";
 
     document.getElementById("footer").innerHTML =
       "Every metric is a skill score against an hour-of-year climatology baseline built from the training window " +
       "only. The scores shown, and the ranking, are measured on the <b>selection</b> window; the held-out window " +
       "is read once afterwards and appears as the confirmation block on the recommendation. Keeping them apart " +
       "is the point — ranking every candidate on the same data used to report the winner returns a maximum, not " +
-      "a measurement. Evaluation stops at " + B.esc(w.test_end) + ", where the Taildeck gage steps by −2.2 °C and " +
-      "stops being a usable reference. Scores are relative to the candidates shown: 1 means best in this pool, " +
+      "a measurement. Evaluation stops at " + B.esc(w.test_end) +
+      (w.test_end_reason ? " — " + B.esc(w.test_end_reason) : "") +
+      " Scores are relative to the candidates shown: 1 means best in this pool, " +
       "not good in absolute terms. Weighting re-ranks; it never refits.";
 
     B.buildAxisWeights();

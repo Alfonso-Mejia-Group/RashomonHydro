@@ -38,7 +38,9 @@
     spec.appendChild(B.el("h3", null, "Pipeline specification"));
     const dl = document.createElement("dl");
     const add = (k, v) => { dl.appendChild(B.el("dt", null, B.esc(k))); dl.appendChild(B.el("dd", null, v)); };
-    add("target", "<span class='hl'>" + B.esc(B.DATA.target) + "</span> — Guntersville Taildeck water temperature (°C)");
+    add("target", "<span class='hl'>" + B.esc(B.DATA.target) + "</span>"
+        + ((B.DATA.project && B.DATA.project.description)
+             ? " — " + B.esc(B.DATA.project.description) : ""));
     add("raw inputs (" + c.inputs.length + ")", B.esc(c.inputs.join(", ")));
     add("transformation", c.ma + "-hour moving average, " + B.esc(c.align) + "-aligned" +
       (c.align === "right" ? " <span class='hl'>(causal — deployable)</span>" : " <span style='color:var(--warn)'>(look-ahead — simulation only)</span>"));

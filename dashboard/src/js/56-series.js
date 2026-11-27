@@ -122,7 +122,7 @@
 
     const svg = el("svg", {
       viewBox: "0 0 " + W + " " + H, role: "img",
-      "aria-label": "Predicted and observed water temperature over the "
+      "aria-label": "Predicted and observed " + B.esc(B.DATA.target) + " over the "
         + win + " window"
     });
 
@@ -289,7 +289,7 @@
       transform: "rotate(-90 14 " + (m.t + ih / 2) + ")",
       x: 14, y: m.t + ih / 2, "text-anchor": "middle", class: "ax-title"
     });
-    yt.textContent = B.SERIES.target + " °C";
+    yt.textContent = B.SERIES.target + B.units();
     svg.appendChild(yt);
 
     host.appendChild(svg);

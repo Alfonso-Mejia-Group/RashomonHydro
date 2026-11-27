@@ -15,7 +15,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .taxonomy import AXES, metrics_for
+from . import taxonomy as _tx
+from .taxonomy import metrics_for
 
 RANK_COLOURS = ["#D55E00", "#0173B2", "#029E73"]
 OTHER = "#BBBBBB"
@@ -67,14 +68,14 @@ def selection_figure(ranked, preferences, path=None, top=3, title=None):
     # ---- 2. axis bars for the leaders ------------------------------------ #
     ax = fig.add_subplot(gs[1, 0])
     width = 0.8 / max(len(leaders), 1)
-    x = np.arange(len(AXES))
+    x = np.arange(len(_tx.AXES))
     for i, (_, r) in enumerate(leaders.iterrows()):
-        vals = [r.get(f"{a}_score", np.nan) for a in AXES]
+        vals = [r.get(f"{a}_score", np.nan) for a in _tx.AXES]
         ax.bar(x + i * width - 0.4 + width / 2, vals, width * 0.92,
                color=RANK_COLOURS[i % len(RANK_COLOURS)],
                label=f"{i + 1}. {r.model_id[:34]}")
     ax.set_xticks(x)
-    ax.set_xticklabels([f"{a}\n[{axis_w[a]:.0%}]" for a in AXES], fontsize=9)
+    ax.set_xticklabels([f"{a}\n[{axis_w[a]:.0%}]" for a in _tx.AXES], fontsize=9)
     ax.set_ylim(0, 1.05)
     ax.set_ylabel("axis score")
     ax.set_title("Axis scores, with the weights applied", fontsize=11)

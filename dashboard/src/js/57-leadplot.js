@@ -147,7 +147,7 @@
 
     const svg = el("svg", {
       viewBox: "0 0 " + W + " " + HT, role: "img",
-      "aria-label": "Predicted and observed water temperature against forecast lead time"
+      "aria-label": "Predicted and observed " + B.esc(B.DATA.target) + " against forecast lead time"
     });
 
     // y grid
@@ -198,7 +198,7 @@
     svg.appendChild(xt);
     const yt = el("text", { transform: "rotate(-90 14 " + (m.t + ih / 2) + ")",
                             x: 14, y: m.t + ih / 2, "text-anchor": "middle", class: "ax-title" });
-    yt.textContent = (B.DATA.target || "TW") + " °C";
+    yt.textContent = (B.DATA.target || "") + B.units();
     svg.appendChild(yt);
 
     const path = (vals, leads) => {

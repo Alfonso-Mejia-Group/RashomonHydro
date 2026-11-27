@@ -5,7 +5,21 @@ window.Bench = window.Bench || {};
 (function (B) {
   "use strict";
 
+  // Filled from the export by boot(). The literal is the fallback for a
+  // bench.json written before manifests existed -- not a default to rely on.
   B.AXES = ["accuracy", "maintainability", "interpretability"];
+
+  /** Units of the target, for axis titles. "" when the project does not say. */
+  B.units = function units() {
+    const u = (B.DATA && B.DATA.project && B.DATA.project.units) || "";
+    return u ? " " + u : "";
+  }
+
+  /** Human label for an axis; falls back to the axis name. */
+  B.axisLabel = function axisLabel(ax) {
+    const a = ((B.DATA && B.DATA.axes) || []).find(x => x.name === ax);
+    return (a && a.label) || ax;
+  }
 
   B.AXIS_BLURB = {
     accuracy: "closeness to truth, by error type",
