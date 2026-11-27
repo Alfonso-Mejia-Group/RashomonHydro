@@ -23,6 +23,7 @@ and the two would drift.
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -60,6 +61,7 @@ class TaildeckSource:
         # CSVs twice to answer a question about names is a waste the caller
         # has no way to see or avoid.
         if self._frame is None:
+            self._require_data()
             frame = gdata.preprocess_extended(target_join=self.target_join)
             if "date" not in frame.columns:
                 raise RuntimeError(
@@ -67,6 +69,47 @@ class TaildeckSource:
                     "protocol requires a timestamp column.")
             self._frame = frame
         return self._frame
+
+    @staticmethod
+    def _require_data() -> None:
+        """Fail with an explanation rather than a FileNotFoundError.
+
+        A clone of this repository does NOT contain the reservoir record, and
+        that is not an oversight to be fixed by downloading something:
+        whether the TVA / Browns Ferry gage series may be redistributed at
+        all is an open question, so it is not committed and no fetch script
+        is offered.
+
+        Without this check the first thing a new reader sees is a traceback
+        ending in a CSV filename they have never heard of, which reads as a
+        broken repository rather than as a licensing boundary. The two
+        examples that DO run are named, because "you cannot run this one" is
+        only useful beside "run these instead".
+        """
+        missing = [q for q in (cfg.RESERVOIR_CSV, cfg.MET_CSV,
+                               cfg.DEPTH_TEMP_CSV, cfg.TW_CSV)
+                   if not Path(q).exists()]
+        if not missing:
+            return
+        names = "\n       ".join(Path(q).name for q in missing)
+        raise SystemExit(
+            "The Guntersville reservoir record is not present, and is "
+            "not shipped with this repository.\n\n"
+            f"  missing from {Path(cfg.RESERVOIR_CSV).parent}:\n"
+            f"       {names}\n\n"
+            "  These are TVA / Browns Ferry gage series. Whether they "
+            "may be\n  redistributed is unresolved, so they are "
+            "deliberately absent rather\n  than merely forgotten, and "
+            "there is no fetch script.\n\n"
+            "  Two worked examples run without them, on data that can "
+            "be published:\n\n"
+            "    python -m rashomon.cli "
+            "framework/examples/building/building.yaml\n"
+            "        synthetic, no download, under a minute\n\n"
+            "    python framework/examples/appliances/fetch_data.py\n"
+            "    python -m rashomon.cli "
+            "framework/examples/appliances/appliances.yaml\n"
+            "        real, public, CC BY 4.0\n")
 
     def feature_groups(self) -> dict[str, list[str]]:
         """The seven declared feature sets, plus the manual selection.

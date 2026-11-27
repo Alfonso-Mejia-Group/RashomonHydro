@@ -99,18 +99,29 @@ def _inline_fonts(css: str) -> str:
     return out
 
 
-def build(fragment: bool = False) -> Path:
+def build(fragment: bool = False, data: Path | None = None,
+          out: Path | None = None) -> Path:
+    """Build the page.
+
+    `data` and `out` default to this project's own bench, which is what
+    the reservoir pipeline has always produced. Passing them is how a
+    different manifest gets its own dashboard: the page is driven entirely
+    by the payload, so there is nothing project-specific to vary besides
+    which file it reads and where the result lands.
+    """
+    data = Path(data) if data else DATA
+    dist = Path(out).parent if out else DIST
     nl = chr(10)
     html = (SRC / "index.html").read_text(encoding="utf8")
     css = _inline_fonts((SRC / "css" / "bench.css").read_text(encoding="utf8"))
 
     # Validate rather than trust: a truncated write here would ship a page that
     # renders an empty bench with no error.
-    raw = DATA.read_text(encoding="utf8")
+    raw = data.read_text(encoding="utf8")
     blob = json.loads(raw)
     n = sum(len(u.get("candidates", [])) for u in blob.get("uses", {}).values())
     if n == 0:
-        raise SystemExit("build: %s parsed but holds no candidates" % DATA)
+        raise SystemExit("build: %s parsed but holds no candidates" % data)
 
     bundle = "\n\n".join(
         "/* ==== %s ==== */\n%s" % (p.name, p.read_text(encoding="utf8").rstrip())
@@ -122,7 +133,16 @@ def build(fragment: bool = False) -> Path:
     # The prediction traces are optional: the page renders without them, it
     # just has no timeseries panel. A missing series.json is a note, not a
     # build failure.
-    series_path = HERE / "data" / "series.json"
+    # Companion files belong to the PAYLOAD, not to the directory. These
+    # were hardcoded to this project's own series.json, so a page built from
+    # another manifest inlined the reservoir's prediction traces alongside
+    # that manifest's candidates -- two projects' numbers on one chart, with
+    # nothing on the page to say so. A payload named X.json takes X.series
+    # .json and X.forecast.json; only the default bench keeps the old names.
+    _default = data.name == "bench.json"
+    _stem = data.with_suffix("")
+    series_path = (data.parent / "series.json" if _default
+                   else Path(str(_stem) + ".series.json"))
     if series_path.exists():
         series = json.loads(series_path.read_text(encoding="utf8"))
         n_traces = sum(len(v) for v in series.get("series", {}).values())
@@ -136,7 +156,8 @@ def build(fragment: bool = False) -> Path:
         boot += ('<script id="series-data" type="application/json">%s</script>' + nl
                  ) % json.dumps(series, separators=(",", ":"), ensure_ascii=False)
     # Forecast traces are optional in the same way the simulation ones are.
-    fc_path = HERE / "data" / "forecast_series.json"
+    fc_path = (data.parent / "forecast_series.json" if _default
+               else Path(str(_stem) + ".forecast.json"))
     if fc_path.exists():
         fc = json.loads(fc_path.read_text(encoding="utf8"))
         boot += ('<script id="fcseries-data" type="application/json">%s</script>' + nl
@@ -165,13 +186,25 @@ def build(fragment: bool = False) -> Path:
         html = (nl.join(head_bits) + nl + style.group(0) + nl
                 + (body.group(1).strip() if body else html))
 
-    DIST.mkdir(parents=True, exist_ok=True)
-    out = DIST / ("index.artifact.html" if fragment else "index.html")
-    out.write_text(html, encoding="utf8")
-    print("%-34s %9s b   (%d candidates, %d traces, %d modules)"
-          % (out.relative_to(HERE.parent).as_posix(), format(out.stat().st_size, ","),
+    # An explicit --out names the file; otherwise the page lands in dist/
+    # under its conventional name. The fragment form always sits beside the
+    # page it is a fragment of.
+    if out:
+        target = Path(out)
+        if fragment:
+            target = target.with_suffix(".artifact.html")
+    else:
+        target = dist / ("index.artifact.html" if fragment else "index.html")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(html, encoding="utf8")
+    try:
+        shown = target.relative_to(HERE.parent).as_posix()
+    except ValueError:          # written outside the repository
+        shown = str(target)
+    print("%-44s %9s b   (%d candidates, %d traces, %d modules)"
+          % (shown, format(target.stat().st_size, ","),
              n, n_traces, len(_js_sources())))
-    return out
+    return target
 
 
 def serve(port: int = 8765) -> None:
@@ -199,15 +232,20 @@ def main() -> int:
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--artifact", action="store_true",
                     help="also emit the fragment form for publishing")
+    ap.add_argument("--data", default=None, metavar="PATH",
+                    help="bench payload to build from (default: this "
+                         "project's dashboard/data/bench.json)")
+    ap.add_argument("--out", default=None, metavar="PATH",
+                    help="where to write the page (default: dashboard/dist/index.html)")
     args = ap.parse_args()
 
     if args.serve:
         serve(args.port)
         return 0
 
-    build(fragment=False)
+    build(fragment=False, data=args.data, out=args.out)
     if args.artifact:
-        build(fragment=True)
+        build(fragment=True, data=args.data, out=args.out)
     return 0
 
 

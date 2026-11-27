@@ -7,6 +7,9 @@ window.Bench = window.Bench || {};
 
   // Filled from the export by boot(). The literal is the fallback for a
   // bench.json written before manifests existed -- not a default to rely on.
+  // Replaced at boot from the payload's own `axes`. Present only so that
+  // anything reading B.AXES before the data loads sees three strings rather
+  // than undefined; the names here are a fallback, not a definition.
   B.AXES = ["accuracy", "maintainability", "interpretability"];
 
   /** Units of the target, for axis titles. "" when the project does not say. */
@@ -15,17 +18,34 @@ window.Bench = window.Bench || {};
     return u ? " " + u : "";
   }
 
-  /** Human label for an axis; falls back to the axis name. */
+  /** Human label for an axis.
+   *
+   * A manifest may give an explicit `label`; most do not, and the axis name
+   * is then a machine name like `sensor_burden`, which was being printed
+   * with its underscore showing. Underscores become spaces and the first
+   * letter is capitalised, so a project gets a readable heading for free and
+   * can still override it by setting `label`.
+   */
   B.axisLabel = function axisLabel(ax) {
     const a = ((B.DATA && B.DATA.axes) || []).find(x => x.name === ax);
-    return (a && a.label) || ax;
+    if (a && a.label && a.label !== a.name) return a.label;
+    const s = String(ax).replace(/_/g, " ");
+    return s.charAt(0).toUpperCase() + s.slice(1);
   }
 
-  B.AXIS_BLURB = {
-    accuracy: "closeness to truth, by error type",
-    maintainability: "cost of holding accuracy constant",
-    interpretability: "share of output traceable to cause"
-  };
+  /** The one-line note under an axis slider, from the manifest.
+   *
+   * This was a literal map keyed by the three original axis names. Any other
+   * project got "undefined" under two of its sliders and, worse, the FIRST
+   * axis inherited this project's wording because it happened to also be
+   * called "accuracy" -- so a building-energy bench explained its accuracy
+   * axis in terms of a reservoir's. Descriptions ship in the payload; read
+   * them from there.
+   */
+  B.axisBlurb = function axisBlurb(ax) {
+    const a = ((B.DATA && B.DATA.axes) || []).find(x => x.name === ax);
+    return (a && a.description) || "";
+  }
 
   // Categorical ramp: the reference theme's eight slots, in fixed order.
   //

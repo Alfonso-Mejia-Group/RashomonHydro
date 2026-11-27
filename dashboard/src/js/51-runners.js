@@ -18,7 +18,11 @@
         const t = B.el("div", "track");
         const f = B.el("div", "fill");
         f.style.width = (r.axisScores[ax] * 100).toFixed(1) + "%";
-        f.style.background = ax === "accuracy" ? "var(--accent)" : ax === "maintainability" ? "var(--rank2)" : "var(--rank3)";
+        // By position: axis one is the accent, then rank2, then rank3.
+        // Matching on the literal name gave every axis the third colour in
+        // any project that calls them something else.
+        f.style.background = ["var(--accent)", "var(--rank2)", "var(--rank3)"][
+          B.AXES.indexOf(ax)] || "var(--rank3)";
         t.appendChild(f); mb.appendChild(t);
       });
       card.appendChild(mb);

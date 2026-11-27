@@ -269,13 +269,6 @@
       }));
     });
 
-    // Observed next, so predictions read against it.
-    svg.appendChild(el("path", {
-      d: path(obs, t), fill: "none", stroke: B.OBSERVED_COLOUR,
-      "stroke-dasharray": B.OBSERVED_DASH,
-      "stroke-width": "1.5", "stroke-opacity": ".85"
-    }));
-
     active.forEach(c => {
       const ft = B.SERIES.frames[c.trace.frame][win].t;
       svg.appendChild(el("path", {
@@ -284,6 +277,22 @@
         "stroke-width": "1.4", "stroke-opacity": ".95"
       }));
     });
+
+    // Observed LAST, so it sits on top of every prediction.
+    //
+    // SVG has no z-index: paint order is document order, so whatever is
+    // appended last wins. This used to be drawn before the traces, which put
+    // the one line a reader checks everything else against underneath them --
+    // and with eight traces active the black line was mostly hidden exactly
+    // where the predictions disagree, which is the only place it matters.
+    //
+    // Full opacity for the same reason. It is the reference, not another
+    // series competing for attention.
+    svg.appendChild(el("path", {
+      d: path(obs, t), fill: "none", stroke: B.OBSERVED_COLOUR,
+      "stroke-dasharray": B.OBSERVED_DASH,
+      "stroke-width": "1.5", "stroke-opacity": "1"
+    }));
 
     const yt = el("text", {
       transform: "rotate(-90 14 " + (m.t + ih / 2) + ")",
