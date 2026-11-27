@@ -177,6 +177,11 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
         cards = {k: v for k, v in cards.items() if k in set(families)}
 
     rows = []
+    # Predictions kept per candidate so the page can draw them. Held in
+    # memory rather than refitted at export time: a second fit is a
+    # second answer, and the line being drawn must be the one scored.
+    traces: dict = {}
+    frames_meta: dict = {}
     wanted_groups = set(only_groups or [])
     for gname, cols in groups.items():
         if wanted_groups and gname not in wanted_groups:
@@ -210,6 +215,15 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
 
         print(f"  {gname}: {len(cols)} features, {len(tr_fit):,} train / "
               f"{len(sel_sc):,} select / {len(te_sc):,} holdout rows", flush=True)
+
+        if export:
+            stride = ex._decimate(max(len(sel_sc), len(te_sc)))
+            fm = {"step_hours": max(1, round(
+                stride * tfm.step_hours(sub[date_col]))), "_stride": stride}
+            for wname, part in (("select", sel_sc), ("holdout", te_sc)):
+                t, o = ex.decimated(part[date_col], part[man.target], stride)
+                fm[wname] = {"t": t, "obs": o}
+            frames_meta[gname] = fm
         for cname, card in sorted(cards.items()):
             ok, why = card.feasible(len(tr_fit), len(cols))
             if not ok:
@@ -262,8 +276,18 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
                             row[key] = fn(model, part[cols], part[man.target],
                                           ref_part, **params)
 
+            if export:
+                _st = frames_meta[gname]["_stride"]
+                traces[f"{cname} - {gname}"] = {
+                    "select": ex.decimated(
+                        sel_sc[date_col], model.predict(sel_sc[cols]), _st)[1],
+                    "holdout": ex.decimated(
+                        te_sc[date_col], model.predict(te_sc[cols]), _st)[1],
+                }
+
             row.update({"model_id": f"{cname} - {gname}", "family": cname,
                         "feature_set": gname, "n_features": len(cols),
+                        "feature_set_label": gname,
                         "complexity_class": card.complexity_class,
                         "fit_seconds": round(time.time() - t_cand, 2)})
             rows.append(row)
@@ -302,6 +326,13 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
         out = ex.write(export, ex.build_payload(
             man, ranked, groups, tx, describe=desc))
         print(f"   wrote {out}  ({out.stat().st_size / 1024:.0f} KB)")
+        if traces:
+            spath = out.parent / (out.stem + ".series.json")
+            sout = ex.write(spath, ex.build_series(
+                man, ranked, traces, frames_meta))
+            print(f"   wrote {sout}  "
+                  f"({sout.stat().st_size / 1024:.0f} KB, "
+                  f"predicted vs observed)")
         print(f"   build the page with:  python dashboard/build.py "
               f"--data {out} --out <path>")
 

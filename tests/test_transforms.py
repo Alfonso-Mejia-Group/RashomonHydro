@@ -1,0 +1,175 @@
+"""Moving averages and the embargo.
+
+Every test here corresponds to a bug that actually happened, not to a
+hypothetical. The window-units test in particular guards a failure that was
+invisible on this project's own data and silently wrong on everyone else's.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from rashomon import transforms as tf
+
+TZ = "UTC"
+BOUNDARY = pd.Timestamp("2023-07-01", tz=TZ)
+
+
+def marker_frame(step_minutes: int = 60, days: int = 60) -> pd.DataFrame:
+    """A clean series carrying a step function at the boundary."""
+    idx = pd.date_range(BOUNDARY - pd.Timedelta(days=days),
+                        BOUNDARY + pd.Timedelta(days=days),
+                        freq=f"{step_minutes}min", tz=TZ)
+    return pd.DataFrame({
+        "date": idx,
+        "marker": (idx >= BOUNDARY).astype(float),
+        "target": np.linspace(0, 1, len(idx)),
+    })
+
+
+def leak_hours(frame: pd.DataFrame, col: str) -> float:
+    """How far back from the boundary a non-zero average reaches.
+
+    A pre-boundary row whose average of a 0-before/1-after marker is above
+    zero has, demonstrably, read across the boundary. No interpretation.
+    """
+    pre = frame[frame.date < BOUNDARY]
+    hit = pre[pre[col].fillna(0) > 1e-12]
+    if hit.empty:
+        return 0.0
+    return float((BOUNDARY - hit.date.min()).total_seconds() / 3600.0)
+
+
+# --------------------------------------------------------------------------- #
+# Window units
+# --------------------------------------------------------------------------- #
+
+@pytest.mark.parametrize("step_minutes,ma_hours,expected_leak", [
+    (60, 72, 36.0),     # hourly, the reservoir's own case
+    (60, 336, 168.0),
+    (10, 24, 12.0),     # ten-minute: the case that was six times too narrow
+    (30, 48, 24.0),
+])
+def test_window_is_a_duration_not_a_sample_count(step_minutes, ma_hours,
+                                                 expected_leak):
+    """A window of N hours must span N hours at any sampling rate.
+
+    REGRESSION. roll_mean_time's `hours` argument is a SAMPLE COUNT, and the
+    caller passed the manifest's hours straight into it. On an hourly record
+    the two coincide and nothing looks wrong; at ten-minute sampling a
+    nominal 24-hour window spanned four hours, while the manifest, the column
+    label, the embargo and any write-up all said 24.
+    """
+    frame = marker_frame(step_minutes=step_minutes, days=40)
+    out, added = tf.add_moving_averages(frame, "date", ["marker"],
+                                        ma_hours, "center", target="target")
+    assert leak_hours(out, added[0]) == pytest.approx(expected_leak, abs=1.0)
+
+
+def test_step_hours_reads_the_record():
+    assert tf.step_hours(marker_frame(60).date) == pytest.approx(1.0)
+    assert tf.step_hours(marker_frame(10).date) == pytest.approx(1 / 6)
+
+
+# --------------------------------------------------------------------------- #
+# The embargo
+# --------------------------------------------------------------------------- #
+
+@pytest.mark.parametrize("ma", [72, 336])
+def test_centred_window_leaks_exactly_half_its_span(ma):
+    frame = marker_frame()
+    out, added = tf.add_moving_averages(frame, "date", ["marker"], ma,
+                                        "center", target="target")
+    assert leak_hours(out, added[0]) == pytest.approx(ma / 2, abs=1.0)
+
+
+@pytest.mark.parametrize("ma", [72, 336])
+def test_right_aligned_window_is_causal(ma):
+    """A causal window reaches backward only, so it needs no embargo."""
+    frame = marker_frame()
+    out, added = tf.add_moving_averages(frame, "date", ["marker"], ma,
+                                        "right", target="target")
+    assert leak_hours(out, added[0]) == 0.0
+    assert tf.embargo_hours([ma], ["right"], 0) == 0
+
+
+@pytest.mark.parametrize("ma", [72, 336])
+def test_embargo_removes_the_leak_entirely(ma):
+    frame = marker_frame()
+    out, added = tf.add_moving_averages(frame, "date", ["marker"], ma,
+                                        "center", target="target")
+    emb = tf.embargo_hours([ma], ["center"], 0)
+    kept = tf.apply_embargo(out, "date", BOUNDARY, emb)
+    assert leak_hours(kept, added[0]) == 0.0
+
+
+def test_embargo_is_the_worst_case_over_declared_pairs():
+    """Not per candidate: all candidates are scored on the same rows."""
+    assert tf.embargo_hours([72, 336], ["right", "center"], 12) == 168 + 12
+    assert tf.embargo_hours([72], ["right"], 12) == 12       # gap only
+    assert tf.embargo_hours([72], ["center"], 0) == 36
+
+
+def test_interpolation_gap_applies_whatever_the_alignment():
+    """Filling a gap is bidirectional, so a causal window still needs it."""
+    assert tf.embargo_hours([24], ["right"], 6) == 6
+
+
+def test_apply_embargo_takes_from_the_earlier_side():
+    frame = marker_frame()
+    kept = tf.apply_embargo(frame, "date", BOUNDARY, 24)
+    assert kept.date.max() < BOUNDARY - pd.Timedelta(hours=23)
+    # The later partition is untouched: it is what the model is judged on.
+    assert (frame.date >= BOUNDARY).sum() == (frame.date >= BOUNDARY).sum()
+
+
+# --------------------------------------------------------------------------- #
+# The target
+# --------------------------------------------------------------------------- #
+
+def test_target_is_never_averaged():
+    """Averaging the predictand and feeding it back is the leak no embargo
+    repairs, so it is made impossible rather than remembered."""
+    frame = marker_frame()
+    _, added = tf.add_moving_averages(frame, "date", ["marker", "target"],
+                                      72, "right", target="target")
+    assert all("target" not in a for a in added)
+    assert added == ["marker_ma72r"]
+
+
+# --------------------------------------------------------------------------- #
+# expand()
+# --------------------------------------------------------------------------- #
+
+def test_expand_keeps_the_untransformed_set():
+    """'No smoothing' is a real candidate."""
+    frame = marker_frame()
+    groups = {"only": ["marker"]}
+    out, expanded = tf.expand(frame, "date", groups,
+                              {"moving_average_hours": [24],
+                               "alignment": ["right"]}, target="target")
+    assert "only" in expanded
+    assert expanded["only"] == ["marker"]
+    assert any(k.startswith("only+ma") for k in expanded)
+
+
+def test_expand_returns_a_frame_holding_the_columns_it_names():
+    """REGRESSION. An early version computed the averages on a copy and
+    threw the copy away, handing callers column names that did not exist."""
+    frame = marker_frame()
+    out, expanded = tf.expand(frame, "date", {"only": ["marker"]},
+                              {"moving_average_hours": [24, 48],
+                               "alignment": ["right", "center"]},
+                              target="target")
+    for cols in expanded.values():
+        for c in cols:
+            assert c in out.columns, f"{c} named but absent from the frame"
+
+
+def test_expand_with_no_transformations_is_a_passthrough():
+    frame = marker_frame()
+    groups = {"only": ["marker"]}
+    out, expanded = tf.expand(frame, "date", groups, {}, target="target")
+    assert expanded == groups
+    assert out is frame

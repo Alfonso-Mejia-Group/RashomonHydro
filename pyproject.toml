@@ -135,3 +135,14 @@ include = ["rashomon*", "guntersville*"]
 # in an installed copy fails on a missing file, and only in an installed copy
 # -- which is the worst place for a difference to appear.
 rashomon = ["manifest.schema.json"]
+
+[tool.pytest.ini_options]
+# `tests` on the path so conftest's helpers import by name from the test
+# modules; `src` is added by conftest itself, so a fresh clone runs the
+# suite without installing anything first.
+testpaths = ["tests"]
+pythonpath = ["tests"]
+addopts = "-q --strict-markers"
+markers = [
+    "needs_data: requires an example's data, which is not committed",
+]

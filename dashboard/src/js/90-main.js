@@ -53,6 +53,27 @@
     // Each order is computed once from the whole pool, never from the current
     // ranking, so weights and filters never repaint: colour follows the
     // entity, never its rank.
+    // Offer only the uses the payload actually carries.
+    //
+    // The two buttons are in the markup because this project has both halves.
+    // A manifest-driven bench has one, and clicking Forecast then produced a
+    // page with every panel blank -- a control that silently does nothing is
+    // worse than no control, because the reader assumes they broke it. When
+    // only one use exists the whole step goes, since a choice of one is not
+    // a choice.
+    (function pruneUses() {
+      const have = Object.keys(B.DATA.uses || {});
+      document.querySelectorAll("[data-use]").forEach(btn => {
+        if (have.indexOf(btn.dataset.use) === -1) btn.style.display = "none";
+      });
+      if (have.length < 2) {
+        const seg = document.getElementById("use-seg");
+        const step = seg && seg.closest(".step");
+        if (step) step.style.display = "none";
+      }
+      if (have.indexOf(B.state.use) === -1 && have.length) B.state.use = have[0];
+    })();
+
     B.FAMILY_ORDER_BY_USE = {};
     Object.keys(B.DATA.uses || {}).forEach(use => {
       const cands = (B.DATA.uses[use] || {}).candidates || [];
