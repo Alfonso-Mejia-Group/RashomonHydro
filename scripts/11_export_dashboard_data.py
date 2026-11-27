@@ -392,7 +392,21 @@ def main() -> None:
         "uses": {},
     }
 
-    for model_use in (tx.ModelUse.SIMULATION, tx.ModelUse.FORECAST):
+    # SIMULATION only. This script used to emit a FORECAST block too, and it
+    # was the same trap script 13 already had to be cleaned of: data nothing
+    # could use, sitting under a key something else owns.
+    #
+    # The forecast tab reads 19 fields this script cannot produce --
+    # rmse_by_lead, coverage_by_lead, vs_leader, refit_every,
+    # train_window_hours and the rest -- because they are rolling-origin
+    # quantities that only the search in script 14 computes. What this script
+    # put there was a single-fit, skill-shaped block wearing the forecast
+    # label: not a cheap preview of the real thing, a different artifact with
+    # the same name.
+    #
+    # The forecast half belongs to script 15. See the merge below for how it
+    # survives a re-run of this one.
+    for model_use in (tx.ModelUse.SIMULATION,):
         print(f"\n== {model_use.value} ==")
         rows, ceilings = build_candidates(raw, inventory, model_use)
         payload["uses"][model_use.value] = {
@@ -408,6 +422,48 @@ def main() -> None:
     # still holding the pre-fix ones, and nothing flagged it.
     out = Path(__file__).resolve().parents[1] / "dashboard" / "data" / "bench.json"
     out.parent.mkdir(parents=True, exist_ok=True)
+
+    # bench.json has FOUR writers and this one runs first. Writing the whole
+    # file -- which is what it did until now -- silently reverted every later
+    # script's work: script 15's forecast candidates, its forecast_provenance
+    # and forecast_windows, and script 16's leader and distinguishability_top_n
+    # nested inside them. Nothing failed. The page still rendered, with a
+    # forecast half quietly rolled back to an older sweep.
+    #
+    # That cost three separate repair sessions before it was named, because the
+    # damage is invisible where it happens: the script that overwrites the data
+    # is not the script that reports it.
+    #
+    # So: merge. Keys this script owns are replaced, every other key present is
+    # carried forward untouched. Ownership is declared rather than inferred,
+    # because inferring it from shape is how this started.
+    OWNED = {"generated", "target", "project", "axes", "acceptance_mse",
+             "windows", "metrics", "provenance"}
+    merged = {}
+    if out.exists():
+        try:
+            merged = json.loads(out.read_text(encoding="utf8"))
+        except (OSError, json.JSONDecodeError) as e:
+            print(f"   existing bench.json unreadable ({e}); writing a fresh one")
+            merged = {}
+
+    carried = sorted(set(merged) - OWNED - {"uses"})
+    for k in OWNED:
+        merged[k] = payload[k]
+    merged.setdefault("uses", {})
+    merged["uses"]["simulation"] = payload["uses"]["simulation"]
+
+    fc = merged.get("uses", {}).get("forecast", {}).get("candidates")
+    if fc:
+        print(f"   kept the forecast half as script 15 left it "
+              f"({len(fc)} candidates)")
+        if carried:
+            print(f"   carried forward: {', '.join(carried)}")
+    else:
+        print("   no forecast half present -- run 14_forecast_search.py then "
+              "15_export_forecast_bench.py to build it")
+    payload = merged
+
     out.write_text(json.dumps(payload, indent=1, ensure_ascii=False),
                    encoding="utf8")
     print(f"\nwrote {out}  ({out.stat().st_size / 1024:.0f} KB) "
