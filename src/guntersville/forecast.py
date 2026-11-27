@@ -1244,3 +1244,31 @@ def forecast_search(
 
     return (pd.DataFrame(rows).sort_values("RMSE").reset_index(drop=True)
             if rows else pd.DataFrame())
+
+
+# --------------------------------------------------------------------------- #
+# Manifest entry points
+# --------------------------------------------------------------------------- #
+#
+# A manifest names an architecture by import path, and the registry expects a
+# callable taking a MODEL FACTORY. The classes above take other arguments and
+# some need wrapping, so the two shapes are bridged here rather than by
+# teaching the registry about this project's constructors -- which would make
+# the core know what an anchor is.
+
+def anchored_direct(factory):
+    """One model, fitted across all leads, anchored on the issue-time target.
+
+    The cheapest thing that could work operationally: a single fitted object
+    to train, monitor and retrain however long the horizon is.
+    """
+    return Anchored(SingleModel(factory, name="single"))
+
+
+def recursive(factory):
+    """One one-step model rolled forward to the horizon.
+
+    Also a single object, and a very different proposition: errors compound
+    with lead, and the model is no longer a direct function of lead at all.
+    """
+    return Autoregressive(factory)

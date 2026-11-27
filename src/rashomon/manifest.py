@@ -65,6 +65,60 @@ class Exclusion:
 
 
 @dataclass(frozen=True)
+class ForecastSpec:
+    """The forecasting task, when a project has one.
+
+    Absent means the project only fills gaps in a completed record, which is
+    a different problem and a legitimate one: the bench then has a single
+    use and the dashboard hides the toggle rather than offering a control
+    that does nothing.
+    """
+    horizon_hours: int
+    architectures: tuple[str, ...]
+    issue_interval_hours: int = 6
+    warmup_hours: int | None = None
+    train_window_hours: int | None = None
+    refit_every: int = 1
+    lead_band_hours: int = 12
+    lead_bands: tuple[tuple[int, int], ...] = ()
+    available_at_issue: tuple[str, ...] = ()
+    input_source: str = "target_history"
+    reference: str = ""
+
+    @property
+    def bands(self) -> tuple[tuple[int, int], ...]:
+        """The lead bands to report in, explicit ones winning over the width.
+
+        Falls back to uniform bands of `lead_band_hours` so a manifest that
+        says nothing still gets a breakdown rather than one number across
+        the whole horizon, which would hide where skill decays.
+        """
+        if self.lead_bands:
+            return self.lead_bands
+        w = max(1, self.lead_band_hours)
+        return tuple((lo, min(lo + w, self.horizon_hours))
+                     for lo in range(0, self.horizon_hours, w))
+
+    @property
+    def effective_warmup(self) -> int:
+        """Four horizons unless stated. An origin with less history behind it
+        is scored on a model its operational counterpart would not have."""
+        return (self.warmup_hours if self.warmup_hours is not None
+                else 4 * self.horizon_hours)
+
+    @property
+    def perfect_forcing(self) -> bool:
+        """True when future inputs come from the RECORD rather than a forecast.
+
+        That measures an upper bound -- how good this could be if the forcing
+        were perfect -- and not the operational system. Callers are expected
+        to label results produced this way, which is why it is a property
+        with a name rather than a string comparison scattered about.
+        """
+        return self.input_source == "observations"
+
+
+@dataclass(frozen=True)
 class Manifest:
     """A validated project. Everything downstream reads this, not a dict."""
     name: str
@@ -83,6 +137,7 @@ class Manifest:
     transformations: dict
     evaluation: dict
     reference: dict
+    forecast: ForecastSpec | None = None
     raw: dict = field(repr=False, default_factory=dict)
 
     # -- convenience, so callers need not know the shape ------------------- #
@@ -97,6 +152,12 @@ class Manifest:
 
     def metrics_for_axis(self, axis: str) -> list[MetricSpec]:
         return [m for m in self.metrics if m.axis == axis]
+
+    @property
+    def uses(self) -> tuple[str, ...]:
+        """The model uses this project defines. Always simulation; forecast
+        as well when a forecast block is present."""
+        return ("simulation", "forecast") if self.forecast else ("simulation",)
 
 
 # --------------------------------------------------------------------------- #
@@ -154,6 +215,69 @@ def _semantic_errors(data: dict) -> list[str]:
         out.append(f"windows: must be strictly increasing, got "
                    f"{dict(zip(order, vals))}")
 
+    fc = data.get("forecast")
+    if fc:
+        horizon = fc.get("horizon_hours")
+        issue = fc.get("issue_interval_hours", 6)
+        if horizon and issue and issue > horizon:
+            out.append(f"forecast: issue_interval_hours ({issue}) exceeds "
+                       f"horizon_hours ({horizon}), so consecutive forecasts "
+                       f"never overlap and no lead is ever verified twice")
+        warm = fc.get("warmup_hours")
+        if warm is not None and horizon and warm < horizon:
+            out.append(f"forecast/warmup_hours: {warm} is less than one "
+                       f"horizon ({horizon}). An origin needs enough history "
+                       f"behind it to be the forecast it claims to be.")
+        bands = fc.get("lead_bands") or []
+        for lo, hi in bands:
+            if hi <= lo:
+                out.append(f"forecast/lead_bands: [{lo}, {hi}] is empty or "
+                           f"reversed")
+        if bands and horizon and max(h for _, h in bands) > horizon:
+            out.append(f"forecast/lead_bands: a band reaches past the horizon "
+                       f"({horizon}h), so it would be scored on leads that "
+                       f"are never issued")
+        for (a_lo, a_hi), (b_lo, b_hi) in zip(bands, bands[1:]):
+            if b_lo < a_hi:
+                out.append(f"forecast/lead_bands: [{a_lo}, {a_hi}] and "
+                           f"[{b_lo}, {b_hi}] overlap, so some leads would be "
+                           f"counted twice")
+
+        band = fc.get("lead_band_hours", 12)
+        if horizon and not bands and band > horizon:
+            out.append(f"forecast/lead_band_hours: {band} exceeds the horizon "
+                       f"({horizon}), so every lead falls in one band and the "
+                       f"report says nothing about where skill decays")
+        # A reference that does not resolve is the failure this whole file
+        # exists to prevent, and it is cheap to catch here rather than at the
+        # point a score is divided by it.
+        fref = fc.get("reference", "")
+        if fref:
+            try:
+                from . import registry as _reg
+                _reg.resolve_metric(fref)
+            except Exception as e:                       # noqa: BLE001
+                out.append(f"forecast/reference: {e}")
+
+        inputs = fc.get("inputs") or {}
+        src = inputs.get("source", "target_history")
+        cols = inputs.get("available_at_issue") or []
+        if cols and src == "target_history":
+            out.append("forecast/inputs: available_at_issue names columns but "
+                       "source is 'target_history', so they would never be "
+                       "used. Say where their future values come from.")
+        if src != "target_history" and not cols:
+            out.append(f"forecast/inputs: source is {src!r} but no column is "
+                       f"declared available_at_issue, so there is nothing for "
+                       f"it to supply.")
+        # Not fatal, and not silent either.
+        if src == "observations":
+            out.append("forecast/inputs/source: 'observations' substitutes the "
+                       "RECORDED future for a forecast of it. That measures an "
+                       "upper bound, not the operational system, and every "
+                       "number produced this way has to be reported as such. "
+                       "Set strict=False if you mean it.")
+
     ev = data.get("evaluation", {})
     if ev.get("common_rows") is False:
         out.append("evaluation/common_rows: setting this false lets each "
@@ -184,7 +308,8 @@ def load(path: str | Path, strict: bool = True) -> Manifest:
 
     errs = _schema_errors(data)
     sem = _semantic_errors(data)
-    advisory = ("evaluation/common_rows", "reference/gap_policy")
+    advisory = ("evaluation/common_rows", "reference/gap_policy",
+                "forecast/inputs/source")
     if not strict:
         kept, warned = [], []
         for e in sem:
@@ -220,6 +345,23 @@ def load(path: str | Path, strict: bool = True) -> Manifest:
         Exclusion(start=e["from"], end=e.get("to"), reason=e["reason"])
         for e in dat.get("exclusions", []))
 
+    fcs = None
+    if data.get("forecast"):
+        f = data["forecast"]
+        fi = f.get("inputs") or {}
+        fcs = ForecastSpec(
+            horizon_hours=int(f["horizon_hours"]),
+            architectures=tuple(f["architectures"]),
+            issue_interval_hours=int(f.get("issue_interval_hours", 6)),
+            warmup_hours=f.get("warmup_hours"),
+            train_window_hours=f.get("train_window_hours"),
+            refit_every=int(f.get("refit_every", 1)),
+            lead_band_hours=int(f.get("lead_band_hours", 12)),
+            lead_bands=tuple(tuple(b) for b in f.get("lead_bands", ())),
+            available_at_issue=tuple(fi.get("available_at_issue") or ()),
+            input_source=fi.get("source", "target_history"),
+            reference=f.get("reference", ""))
+
     w = data["windows"]
     return Manifest(
         name=proj["name"], title=proj.get("title", proj["name"]),
@@ -235,4 +377,5 @@ def load(path: str | Path, strict: bool = True) -> Manifest:
         transformations=data.get("transformations", {}),
         evaluation=data.get("evaluation", {}),
         reference=data.get("reference", {}),
+        forecast=fcs,
         raw=data)

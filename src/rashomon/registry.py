@@ -61,6 +61,10 @@ _BUILTIN_METRICS: dict[str, dict[str, Any]] = {
         "doc": "Supplied per model card rather than measured. Exported with "
                "assigned_per_family set, so it is never mistaken for a "
                "measurement."},
+    "persistence": {
+        "kind": "reference", "impl": "rashomon.scoring:persistence_baseline",
+        "doc": "Last value observed before the row; the value at the ORIGIN "
+               "where the frame has one. The honest floor for a forecast."},
     "hour_of_year_climatology": {
         "kind": "reference", "impl": "rashomon.scoring:climatology_baseline",
         "doc": "Hour-of-year mean from the training partition, interpolated "
@@ -163,3 +167,28 @@ def describe_builtins() -> str:
     for k, v in sorted(_BUILTIN_MODELS.items()):
         lines.append(f"  builtin:{k:<28} {', '.join(v['names'])}")
     return "\n".join(lines)
+
+
+def resolve_architecture(spec: str):
+    """A forecast architecture plugin name -> the callable that builds one.
+
+    An architecture plugin is a callable taking a MODEL FACTORY and returning
+    something with `fit`, `predict` and `n_models`. The factory is passed in
+    rather than a fitted model because the architecture decides how many
+    models exist: a recursive strategy wraps one, a per-lead-band strategy
+    fits several, and that count is the operational-complexity number the
+    maintainability axis reads.
+
+    Deliberately NO builtin table. The architectures this project ships are
+    coupled to its own configuration and live in the example package, and a
+    builtin table in the core naming an example module is exactly the
+    layering the split removed. Manifests name them by import path, which is
+    the same route any third party would use -- so the shipped ones are not
+    privileged over anyone else's.
+    """
+    obj = _entry_point("rashomon.architectures", spec) or _import_path(spec)
+    if not callable(obj):
+        raise PluginError(
+            f"{spec!r}: a forecast architecture must be callable, taking a "
+            f"model factory and returning an architecture; got {type(obj).__name__}")
+    return obj

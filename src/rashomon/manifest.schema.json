@@ -1,168 +1,411 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://example.org/rashomon-bench/manifest.schema.json",
-  "title": "Rashomon bench project manifest",
-  "description": "Everything a project declares that is DATA rather than code. Code lives behind the three protocols (framework/protocols.py). DRAFT: nothing loads this yet.",
-  "type": "object",
-  "required": ["project", "target", "data", "axes", "metrics", "models", "windows"],
-  "additionalProperties": false,
-
-  "properties": {
-    "project": {
-      "type": "object",
-      "required": ["name"],
-      "additionalProperties": false,
-      "properties": {
-        "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
-        "title": {"type": "string"},
-        "description": {"type": "string"},
-        "citation": {"type": "string", "description": "DOI or permanent link, for the export's provenance block."}
-      }
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://example.org/rashomon-bench/manifest.schema.json",
+ "title": "Rashomon bench project manifest",
+ "description": "Everything a project declares that is DATA rather than code. Code lives behind the three protocols (framework/protocols.py). DRAFT: nothing loads this yet.",
+ "type": "object",
+ "required": [
+  "project",
+  "target",
+  "data",
+  "axes",
+  "metrics",
+  "models",
+  "windows"
+ ],
+ "additionalProperties": false,
+ "properties": {
+  "project": {
+   "type": "object",
+   "required": [
+    "name"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "name": {
+     "type": "string",
+     "pattern": "^[a-z0-9][a-z0-9-]*$"
     },
-
-    "target": {
-      "type": "object",
-      "required": ["column", "timezone"],
-      "additionalProperties": false,
-      "properties": {
-        "column": {"type": "string"},
-        "units": {"type": "string"},
-        "timezone": {"type": "string", "description": "IANA name. Not an offset: the framework needs DST transitions to test cycle hours correctly, and an offset cannot express them."},
-        "valid_range": {
-          "type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
-          "description": "Physically possible range. Used to clamp recursive rollouts, which otherwise diverge -- an unclamped one reported 7.4e7 degC here."
-        }
-      }
+    "title": {
+     "type": "string"
     },
-
-    "data": {
-      "type": "object",
-      "required": ["adapter"],
-      "additionalProperties": false,
-      "properties": {
-        "adapter": {"type": "string", "pattern": "^[A-Za-z_][\\w.]*:[A-Za-z_]\\w*$", "description": "module:Class implementing DataSource."},
-        "params": {"type": "object", "description": "Passed to the adapter's constructor."},
-        "exclusions": {
-          "type": "array",
-          "description": "Spans removed from EVALUATION with a stated reason. Not a filter of convenience: each entry appears in the export so a reader can judge it.",
-          "items": {
-            "type": "object",
-            "required": ["from", "reason"],
-            "additionalProperties": false,
-            "properties": {
-              "from": {"type": "string", "format": "date"},
-              "to": {"type": "string", "format": "date"},
-              "reason": {"type": "string", "minLength": 10}
-            }
-          }
-        }
-      }
+    "description": {
+     "type": "string"
     },
-
-    "axes": {
-      "type": "object",
-      "description": "Exactly three. The count is a framework commitment -- the simplex view exists only for three, and it is what makes the trade-off legible. The MEANINGS are yours.",
-      "minProperties": 3,
-      "maxProperties": 3,
-      "additionalProperties": {
-        "type": "object",
-        "required": ["weight"],
-        "additionalProperties": false,
-        "properties": {
-          "weight": {"type": "number", "minimum": 0, "maximum": 1, "description": "Default only. The dashboard re-weights live; weighting never refits."},
-          "label": {"type": "string"},
-          "description": {"type": "string"}
-        }
-      }
-    },
-
-    "metrics": {
-      "type": "array",
-      "minItems": 1,
-      "items": {
-        "type": "object",
-        "required": ["name", "axis", "plugin"],
-        "additionalProperties": false,
-        "properties": {
-          "name": {"type": "string"},
-          "axis": {"type": "string", "description": "Must be one of the three declared axes; checked at load."},
-          "plugin": {"type": "string", "description": "entry-point name, or module:Class."},
-          "params": {"type": "object"},
-          "weight": {"type": "number", "minimum": 0, "description": "Default weight WITHIN its axis."},
-          "higher_is_better": {"type": "boolean"},
-          "native_unit_interval": {"type": "boolean", "description": "True for quantities already on [0,1] (skill scores). False means min-max against the pool, which makes the value POOL-RELATIVE -- 1 is best here, not good in absolute terms."}
-        }
-      }
-    },
-
-    "models": {
-      "type": "array",
-      "minItems": 1,
-      "description": "Providers contributing cards. Include classes you expect to lose: a repository of only simple models cannot demonstrate that a simple model sufficed.",
-      "items": {"type": "string"}
-    },
-
-    "windows": {
-      "type": "object",
-      "required": ["train_end", "select_end", "test_end"],
-      "additionalProperties": false,
-      "description": "Three partitions, chronological. Train fits, select ranks, test is read once after selection is settled. Ranking on the data used to report the winner returns a maximum, not a measurement.",
-      "properties": {
-        "train_end":  {"type": "string", "format": "date"},
-        "select_end": {"type": "string", "format": "date"},
-        "test_end":   {"type": "string", "format": "date"},
-        "test_end_reason": {"type": "string", "description": "Why evaluation stops there. A date with no reason is usually 'where the data ran out', which is worth stating."}
-      }
-    },
-
-    "transformations": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "Candidate pre-processing. Part of the hypothesis space, so searched, not fixed.",
-      "properties": {
-        "moving_average_hours": {"type": "array", "items": {"type": "integer", "minimum": 1}},
-        "alignment": {"type": "array", "items": {"enum": ["right", "center"]}},
-        "interpolation_max_gap_hours": {"type": "integer", "minimum": 0, "description": "Also sets part of the embargo: linear interpolation is bidirectional, so a pre-boundary gap can be filled from a post-boundary reading."}
-      }
-    },
-
-    "evaluation": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "common_rows": {
-          "type": "boolean", "default": true,
-          "description": "Score every candidate on identical rows. Defaults TRUE and should stay true: letting each candidate drop only what it cannot use gave a 7.5%-9% spread here, and candidates ranked on different evidence are not ranked at all."
-        },
-        "embargo": {
-          "enum": ["auto"], "default": "auto",
-          "description": "Only 'auto'. Derived as (ma/2 for centred) + interpolation reach. Deliberately NOT a number -- that derivation is a correctness property, and an integer invites someone to set it to zero."
-        },
-        "bootstrap": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "draws": {"type": "integer", "minimum": 200, "default": 2000},
-            "unit": {"enum": ["auto", "block", "origin_block"], "default": "auto", "description": "Never independent rows. Residual autocorrelation here is 0.94-0.97, which would make intervals about nine times too narrow."},
-            "seed": {"type": "integer", "default": 0}
-          }
-        },
-        "acceptance": {"type": "number", "description": "Error a model must beat to be fit for purpose at all, in the target's own units. Stated by the user, not inferred."}
-      }
-    },
-
-    "reference": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "The skill-score denominator. Every skill metric is 1 - MSE/MSE_ref, so this choice sets the scale of every reported number.",
-      "properties": {
-        "plugin": {"type": "string", "default": "builtin:hour_of_year_climatology"},
-        "params": {"type": "object"},
-        "gap_policy": {
-          "enum": ["interpolate", "overall_mean"], "default": "interpolate",
-          "description": "What to do where the training record covers no instance of a key. 'overall_mean' deletes the seasonal cycle exactly where coverage is thinnest -- it inflated MSE_ref elevenfold here -- and exists only so an existing result can be reproduced."
-        }
-      }
+    "citation": {
+     "type": "string",
+     "description": "DOI or permanent link, for the export's provenance block."
     }
+   }
+  },
+  "target": {
+   "type": "object",
+   "required": [
+    "column",
+    "timezone"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "column": {
+     "type": "string"
+    },
+    "units": {
+     "type": "string"
+    },
+    "timezone": {
+     "type": "string",
+     "description": "IANA name. Not an offset: the framework needs DST transitions to test cycle hours correctly, and an offset cannot express them."
+    },
+    "valid_range": {
+     "type": "array",
+     "items": {
+      "type": "number"
+     },
+     "minItems": 2,
+     "maxItems": 2,
+     "description": "Physically possible range. Used to clamp recursive rollouts, which otherwise diverge -- an unclamped one reported 7.4e7 degC here."
+    }
+   }
+  },
+  "data": {
+   "type": "object",
+   "required": [
+    "adapter"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "adapter": {
+     "type": "string",
+     "pattern": "^[A-Za-z_][\\w.]*:[A-Za-z_]\\w*$",
+     "description": "module:Class implementing DataSource."
+    },
+    "params": {
+     "type": "object",
+     "description": "Passed to the adapter's constructor."
+    },
+    "exclusions": {
+     "type": "array",
+     "description": "Spans removed from EVALUATION with a stated reason. Not a filter of convenience: each entry appears in the export so a reader can judge it.",
+     "items": {
+      "type": "object",
+      "required": [
+       "from",
+       "reason"
+      ],
+      "additionalProperties": false,
+      "properties": {
+       "from": {
+        "type": "string",
+        "format": "date"
+       },
+       "to": {
+        "type": "string",
+        "format": "date"
+       },
+       "reason": {
+        "type": "string",
+        "minLength": 10
+       }
+      }
+     }
+    }
+   }
+  },
+  "axes": {
+   "type": "object",
+   "description": "Exactly three. The count is a framework commitment -- the simplex view exists only for three, and it is what makes the trade-off legible. The MEANINGS are yours.",
+   "minProperties": 3,
+   "maxProperties": 3,
+   "additionalProperties": {
+    "type": "object",
+    "required": [
+     "weight"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "weight": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Default only. The dashboard re-weights live; weighting never refits."
+     },
+     "label": {
+      "type": "string"
+     },
+     "description": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  "metrics": {
+   "type": "array",
+   "minItems": 1,
+   "items": {
+    "type": "object",
+    "required": [
+     "name",
+     "axis",
+     "plugin"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "axis": {
+      "type": "string",
+      "description": "Must be one of the three declared axes; checked at load."
+     },
+     "plugin": {
+      "type": "string",
+      "description": "entry-point name, or module:Class."
+     },
+     "params": {
+      "type": "object"
+     },
+     "weight": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Default weight WITHIN its axis."
+     },
+     "higher_is_better": {
+      "type": "boolean"
+     },
+     "native_unit_interval": {
+      "type": "boolean",
+      "description": "True for quantities already on [0,1] (skill scores). False means min-max against the pool, which makes the value POOL-RELATIVE -- 1 is best here, not good in absolute terms."
+     }
+    }
+   }
+  },
+  "models": {
+   "type": "array",
+   "minItems": 1,
+   "description": "Providers contributing cards. Include classes you expect to lose: a repository of only simple models cannot demonstrate that a simple model sufficed.",
+   "items": {
+    "type": "string"
+   }
+  },
+  "windows": {
+   "type": "object",
+   "required": [
+    "train_end",
+    "select_end",
+    "test_end"
+   ],
+   "additionalProperties": false,
+   "description": "Three partitions, chronological. Train fits, select ranks, test is read once after selection is settled. Ranking on the data used to report the winner returns a maximum, not a measurement.",
+   "properties": {
+    "train_end": {
+     "type": "string",
+     "format": "date"
+    },
+    "select_end": {
+     "type": "string",
+     "format": "date"
+    },
+    "test_end": {
+     "type": "string",
+     "format": "date"
+    },
+    "test_end_reason": {
+     "type": "string",
+     "description": "Why evaluation stops there. A date with no reason is usually 'where the data ran out', which is worth stating."
+    }
+   }
+  },
+  "transformations": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "Candidate pre-processing. Part of the hypothesis space, so searched, not fixed.",
+   "properties": {
+    "moving_average_hours": {
+     "type": "array",
+     "items": {
+      "type": "integer",
+      "minimum": 1
+     }
+    },
+    "alignment": {
+     "type": "array",
+     "items": {
+      "enum": [
+       "right",
+       "center"
+      ]
+     }
+    },
+    "interpolation_max_gap_hours": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Also sets part of the embargo: linear interpolation is bidirectional, so a pre-boundary gap can be filled from a post-boundary reading."
+    }
+   }
+  },
+  "evaluation": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "common_rows": {
+     "type": "boolean",
+     "default": true,
+     "description": "Score every candidate on identical rows. Defaults TRUE and should stay true: letting each candidate drop only what it cannot use gave a 7.5%-9% spread here, and candidates ranked on different evidence are not ranked at all."
+    },
+    "embargo": {
+     "enum": [
+      "auto"
+     ],
+     "default": "auto",
+     "description": "Only 'auto'. Derived as (ma/2 for centred) + interpolation reach. Deliberately NOT a number -- that derivation is a correctness property, and an integer invites someone to set it to zero."
+    },
+    "bootstrap": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "draws": {
+       "type": "integer",
+       "minimum": 200,
+       "default": 2000
+      },
+      "unit": {
+       "enum": [
+        "auto",
+        "block",
+        "origin_block"
+       ],
+       "default": "auto",
+       "description": "Never independent rows. Residual autocorrelation here is 0.94-0.97, which would make intervals about nine times too narrow."
+      },
+      "seed": {
+       "type": "integer",
+       "default": 0
+      }
+     }
+    },
+    "acceptance": {
+     "type": "number",
+     "description": "Error a model must beat to be fit for purpose at all, in the target's own units. Stated by the user, not inferred."
+    }
+   }
+  },
+  "forecast": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "The forecasting task, if the project has one. OPTIONAL: a project that only fills gaps in a completed record declares no forecast block and the bench has a single use. Simulation and forecasting are different problems on the same data -- a simulation may use every sensor because the record is complete, while a forecast can only use what exists at issue time -- so they are declared separately rather than inferred from one another.",
+   "required": [
+    "horizon_hours",
+    "architectures"
+   ],
+   "properties": {
+    "horizon_hours": {
+     "type": "integer",
+     "minimum": 1,
+     "description": "How far ahead a forecast is issued for, in hours. Every scored forecast runs the full horizon: a horizon that shortens near the end of the record would mix long-lead and short-lead errors into one average and flatter the candidates that happen to be scored on fewer long leads."
+    },
+    "issue_interval_hours": {
+     "type": "integer",
+     "minimum": 1,
+     "default": 6,
+     "description": "Spacing between forecast origins. Set it to the cadence the model would actually run at, not to whatever makes the sample large: origins six hours apart overlap heavily, and treating them as independent is how a confidence interval ends up far narrower than the evidence supports. The bootstrap's origin_block unit exists for the same reason."
+    },
+    "warmup_hours": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "History required before the first origin. Defaults to four horizons. An origin without enough history behind it is scored on a model that never had the data its operational counterpart would have had."
+    },
+    "train_window_hours": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 1,
+     "description": "Rolling training window. null trains on all history before each origin, which is the expanding-window convention; a number is what an operational system with bounded storage or a drifting process actually does."
+    },
+    "refit_every": {
+     "type": "integer",
+     "minimum": 1,
+     "default": 1,
+     "description": "Refit on every Nth origin and reuse the fit in between. 1 refits at every origin, which is usually NOT what production does -- retraining is not free, and a candidate that only looks good when refitted hourly is a candidate whose cost belongs on the maintainability axis rather than hidden in its accuracy."
+    },
+    "lead_band_hours": {
+     "type": "integer",
+     "minimum": 1,
+     "default": 12,
+     "description": "Width of the lead bands errors are reported in. Reporting a single RMSE across the whole horizon hides the thing the reader most needs: where a forecast stops being useful. Use `lead_bands` instead where the interesting structure is not evenly spaced, which is usual."
+    },
+    "architectures": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "type": "string"
+     },
+     "description": "Forecast strategies to compare, as plugin names. These are not model families: the same learner wrapped recursively, as a direct per-lead fit, or with lead as a feature is three different operational propositions with wildly different numbers of models to train and monitor, which is exactly the trade the three axes exist to expose."
+    },
+    "inputs": {
+     "type": "object",
+     "additionalProperties": false,
+     "description": "What the model may use AT ISSUE TIME. The single most consequential difference between the two halves, and the easiest place to accidentally cheat.",
+     "properties": {
+      "available_at_issue": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       },
+       "description": "Columns whose FUTURE values are known when the forecast is issued -- a numerical weather forecast, a published schedule, a tariff calendar. Omit it and only the target's own history is used, which is the honest default: assuming a future input exists because the column is in the file is how a backtest comes out far better than the live system."
+      },
+      "source": {
+       "enum": [
+        "target_history",
+        "observations",
+        "adapter"
+       ],
+       "default": "target_history",
+       "description": "Where issue-time values for those columns come from. 'target_history' uses the target's own past only. 'observations' substitutes the RECORDED future, which is an upper bound and not a forecast -- it answers 'how good could this be with a perfect forcing', and must be reported as such. 'adapter' asks the DataSource for a real forecast archive, which is the only one of the three that measures the operational system."
+      }
+     }
+    },
+    "reference": {
+     "type": "string",
+     "description": "Baseline the forecast skill is measured against. Defaults to the project's simulation reference, which is usually wrong for forecasting: persistence is the honest floor at short leads and a climatology is the honest floor at long ones, and beating neither is the result that matters most."
+    },
+    "lead_bands": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+       "type": "integer",
+       "minimum": 0
+      }
+     },
+     "description": "Explicit [lo, hi) lead bands in hours, when uniform width is the wrong shape. Forecast error rarely decays evenly: the first day deserves its own band and the back half of a 16-day horizon does not need sixteen. Overrides lead_band_hours when both are given."
+    }
+   }
+  },
+  "reference": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "The skill-score denominator. Every skill metric is 1 - MSE/MSE_ref, so this choice sets the scale of every reported number.",
+   "properties": {
+    "plugin": {
+     "type": "string",
+     "default": "builtin:hour_of_year_climatology"
+    },
+    "params": {
+     "type": "object"
+    },
+    "gap_policy": {
+     "enum": [
+      "interpolate",
+      "overall_mean"
+     ],
+     "default": "interpolate",
+     "description": "What to do where the training record covers no instance of a key. 'overall_mean' deletes the seasonal cycle exactly where coverage is thinnest -- it inflated MSE_ref elevenfold here -- and exists only so an existing result can be reproduced."
+    }
+   }
   }
+ }
 }
