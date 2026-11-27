@@ -28,31 +28,57 @@
   B.boot = function (data, series, fcseries) {
     B.DATA = data;
 
-    // Family order fixes colour assignment, and only eight families can have a
-    // hue, so the order decides who gets one.
+    // Family order fixes colour assignment, and the ramp holds eight, so the
+    // order decides who gets a hue and who falls to grey.
     //
-    // Alphabetical was tried and is wrong: it handed prime slots to ExtraTrees
-    // and MLP, which never place, and pushed Ridge, GPR-linear and SVR-linear
-    // into grey -- families that appear in the top results constantly. Order
-    // by the best score each family reaches ANYWHERE in the pool instead, so
-    // the hues go to the families a reader actually looks at.
+    // Three rules were tried. Alphabetical gave prime slots to ExtraTrees and
+    // MLP, which never place. Best raw score across both uses looked more
+    // principled and was worse: it greyed HUBER, which leads the forecast half
+    // outright, while giving PCR a hue although PCR ranks last of twelve
+    // there -- the scales are not comparable, simulation skill topping out
+    // near 0.80 against forecast near 0.33, so a max across both halves is
+    // only the simulation ranking in disguise.
     //
-    // Computed once from the whole pool, never from the current ranking, so it
-    // does not change when weights or filters change: colour follows the
+    // Ranking per use and taking each family's best rank fixed Huber and was
+    // still wrong, for a reason only the rendered legend showed: the two
+    // halves share twelve families against eight slots, so the simulation
+    // half -- which has exactly eight -- lost two of them to grey. Lasso and
+    // RandomForest came out identical in one legend.
+    //
+    // So the order is per use. Each half ranks its own families by its own
+    // metric and fills the ramp from the top. Simulation's eight all get a
+    // hue; forecast has twelve and greys its worst four, which is forced by
+    // the ramp and not by the rule.
+    //
+    // Each order is computed once from the whole pool, never from the current
+    // ranking, so weights and filters never repaint: colour follows the
     // entity, never its rank.
-    const bestByFamily = {};
-    Object.keys(B.DATA.uses || {}).forEach(u => {
-      (B.DATA.uses[u].candidates || []).forEach(c => {
-        const v = c.holdout_level_skill;
+    B.FAMILY_ORDER_BY_USE = {};
+    Object.keys(B.DATA.uses || {}).forEach(use => {
+      const cands = (B.DATA.uses[use] || {}).candidates || [];
+      // Each half is scored on its own terms: forecast candidates carry
+      // holdout_rmse (lower is better), simulation candidates do not.
+      const lower = cands.some(c => c.holdout_rmse !== null &&
+                                    c.holdout_rmse !== undefined);
+      const key = lower ? "holdout_rmse" : "holdout_level_skill";
+      const best = {};
+      cands.forEach(c => {
+        const v = c[key];
         if (v === null || v === undefined || !isFinite(v)) return;
-        if (!(c.family in bestByFamily) || v > bestByFamily[c.family]) {
-          bestByFamily[c.family] = v;
-        }
+        if (B.BASELINE_COLOUR[c.family]) return;  // baselines have fixed colours
+        if (!(c.family in best)) { best[c.family] = v; return; }
+        best[c.family] = lower ? Math.min(best[c.family], v)
+                               : Math.max(best[c.family], v);
       });
+      B.FAMILY_ORDER_BY_USE[use] = Object.keys(best).sort(
+        (a, b) => (lower ? best[a] - best[b] : best[b] - best[a])
+                  || a.localeCompare(b));
     });
-    B.FAMILY_ORDER = Object.keys(bestByFamily)
-      .filter(f => !B.BASELINE_COLOUR[f])
-      .sort((a, b) => (bestByFamily[b] - bestByFamily[a]) || a.localeCompare(b));
+
+    // Fallback for any lookup made before a use is selected, or for a family
+    // absent from the active half.
+    B.FAMILY_ORDER = B.FAMILY_ORDER_BY_USE[B.state.use]
+                  || Object.values(B.FAMILY_ORDER_BY_USE)[0] || [];
 
     // The axes are a property of the PROJECT, not of this page. Adopting them
     // here is what lets the same build serve a different domain with different

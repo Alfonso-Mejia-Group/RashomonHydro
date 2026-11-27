@@ -69,23 +69,43 @@ window.Bench = window.Bench || {};
   };
 
   /**
-   * Colour for a model family.
+   * Colour for a model family, within a use.
    *
-   * Assignment is by POSITION in the project's family order, not by name, so a
-   * project that brings its own families gets colours without editing this
-   * file -- which is the whole point of the generalisation. The order is fixed
-   * for a given bench, so a family does not change colour when a filter
-   * changes the set on screen.
+   * Assignment is by POSITION in the family order, not by name, so a project
+   * that brings its own families gets colours without editing this file --
+   * which is the whole point of the generalisation.
+   *
+   * The order is PER USE, and that is a deliberate trade. A single order
+   * across both halves cannot work: their union is twelve families and the
+   * ramp holds eight, so two of the simulation half's eight came out grey --
+   * Lasso and RandomForest, side by side in the same legend, indistinguishable
+   * from each other. Two series in one chart sharing a colour is a broken
+   * chart. A family taking a different hue on a different tab is not: each
+   * view carries its own legend, and the two halves are separate analyses over
+   * different candidate sets.
+   *
+   * So: within a view, every family that can be told apart is. The simulation
+   * half has exactly eight families and gets eight distinct hues. The forecast
+   * half has twelve and greys its bottom four, which is forced.
+   *
+   * What the per-use order still guarantees is the property that matters while
+   * a reader is working: the order comes from the whole pool, never from the
+   * current ranking, so moving a weight slider or filtering the table does not
+   * repaint anything. Colour follows the entity, never its rank.
    */
-  B.familyColour = function familyColour(name) {
+  B.familyColour = function familyColour(name, use) {
     if (B.BASELINE_COLOUR[name]) return B.BASELINE_COLOUR[name];
-    const order = B.FAMILY_ORDER || [];
+    const byUse = B.FAMILY_ORDER_BY_USE || {};
+    const key = use || (B.state && B.state.use);
+    const order = byUse[key] || B.FAMILY_ORDER || [];
     const i = order.indexOf(name);
     return (i >= 0 && i < B.RAMP.length) ? B.RAMP[i] : B.OTHER_COLOUR;
   }
 
   // Back-compat for call sites still reading the old map. Resolves through
-  // familyColour so there is one source of truth.
+  // familyColour so there is one source of truth -- and, because it resolves
+  // at READ time against B.state.use, every existing `B.FAMILY_COLOUR[family]`
+  // became use-aware without a single call site changing.
   B.FAMILY_COLOUR = new Proxy({}, {
     get: (_, k) => (typeof k === "string" ? B.familyColour(k) : undefined)
   });
