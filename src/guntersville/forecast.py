@@ -994,111 +994,20 @@ def backtest(
 ) -> pd.DataFrame:
     """Score a forecast architecture the way it would be used.
 
-    At each origin the model sees only data strictly before that time, issues a
-    forecast for every available lead, and is scored against the truth at each
-    valid time.  Returns one row per (origin, lead).
+    DELEGATES to rashomon.forecasting.backtest, which is the one
+    implementation. This wrapper exists only to keep this project's default
+    target, so the scripts that have always called it keep working.
 
-    ``refit_every`` refits only on every Nth origin and reuses the fit in
-    between, which is what an operational system does -- retraining is not free.
-
-    ``score_columns`` overrides which columns a row must have to be scored.
-    Pass the union across every architecture being compared so they are all
-    measured on the same rows; see the note at the dropna below for why.
+    It is a wrapper rather than a copy on purpose. A second rolling-origin
+    loop is a second set of boundary conditions -- the embargo on history,
+    which rows count as scored, when a refit happens -- and the two would
+    drift apart silently on exactly the cases that decide a ranking.
     """
-    results = []
-    model = None
-    skipped = 0
-    for i, origin in enumerate(origins):
-        history = frame[frame["valid_time"] < origin]
-        if train_window_hours is not None:
-            cut = origin - pd.Timedelta(hours=train_window_hours)
-            history = history[history["valid_time"] >= cut]
-
-        # The real archive has holes -- a cycle the mirrors never served, a lead
-        # whose GRIB was short -- so TA/TD/RW are 98 to 99.7% complete, not 100.
-        # Most learners reject NaN outright. Training rows missing anything are
-        # dropped; issued rows missing a predictor cannot be forecast at all and
-        # are counted rather than quietly imputed, because imputing the forcing
-        # would invent the very signal the model is being asked to use.
-        # `score_columns` makes the scored rows IDENTICAL across architectures.
-        #
-        # Without it each architecture drops only what it personally cannot use,
-        # so an anchored model loses every origin with no gage reading at issue
-        # time while a recursive one keeps them. Measured on the bench's own
-        # hold-out that is a 36/26 split at coverage 0.839 against 0.915 -- the
-        # recursive family scored on 9% more rows. Those extra rows turn out to
-        # be EASIER, not harder: restricting a recursive model to the common set
-        # moved its RMSE from 1.555 to 1.594 while every anchored model was
-        # unchanged, so the gap it enjoyed was partly the evaluation set rather
-        # than the model. Candidates ranked on different evidence are not ranked
-        # at all.
-        #
-        # Callers comparing architectures should pass the UNION of every
-        # architecture's `needs_columns()`, so all of them stand or fall on the
-        # same rows.
-        needed = list(features) + [target] + [
-            c for c in (score_columns if score_columns is not None
-                        else architecture.needs_columns())
-            if c in frame.columns]
-        history = history.dropna(subset=[c for c in needed if c in history])
-        if len(history) < 50:
-            continue
-
-        issued = frame[frame["analysis_time"] == origin] if "analysis_time" in frame else None
-        if issued is None or issued.empty:
-            continue
-        n_issued = len(issued)
-        issued = issued.dropna(subset=[c for c in needed if c in issued])
-        skipped += n_issued - len(issued)
-        if issued.empty:
-            continue
-
-        if model is None or (i % max(1, refit_every) == 0):
-            model = architecture
-            model.fit(history, features, target=target)
-
-        pred = model.predict(issued, features)
-
-        if corrector is not None:
-            recent = history.tail(corrector.window_hours)
-            if len(recent):
-                err = model.predict(recent, features) - recent[target].to_numpy()
-                corrector.fit(err)
-                pred = corrector.apply(pred, issued["lead_hour"].to_numpy())
-
-        truth = issued[target].to_numpy(dtype="float64")
-
-        # Posterior sd where the architecture has one. A bias correction shifts
-        # the mean without touching the posterior, so the sd is only carried
-        # through when no corrector ran -- a band centred on a corrected mean
-        # but scaled by the uncorrected posterior is not that model's interval.
-        sd = None
-        if corrector is None:
-            try:
-                sd = model.predict_sd(issued, features)
-            except Exception:
-                sd = None
-
-        block = pd.DataFrame({
-            "origin": origin,
-            "lead_hour": issued["lead_hour"].to_numpy(),
-            "valid_time": issued["valid_time"].to_numpy(),
-            "predicted": pred,
-            "observed": truth,
-            "error": pred - truth,
-        })
-        if sd is not None:
-            block["predicted_sd"] = np.asarray(sd, dtype="float64")
-        results.append(block)
-
-    out = (pd.concat(results, ignore_index=True) if results
-           else pd.DataFrame(columns=["origin", "lead_hour", "valid_time",
-                                      "predicted", "observed", "error"]))
-    # Carried on the frame so a caller can report coverage alongside skill: a
-    # design scored on 90% of its leads is not comparable to one scored on all.
-    out.attrs["skipped_rows"] = skipped
-    out.attrs["coverage"] = (len(out) / (len(out) + skipped)) if (len(out) + skipped) else 0.0
-    return out
+    from rashomon.forecasting import backtest as _backtest
+    return _backtest(architecture, frame, features, origins, target=target,
+                     corrector=corrector,
+                     train_window_hours=train_window_hours,
+                     refit_every=refit_every, score_columns=score_columns)
 
 
 def skill_by_lead(backtest_results: pd.DataFrame, group: int = 6) -> pd.DataFrame:

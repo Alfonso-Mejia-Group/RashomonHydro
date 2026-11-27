@@ -366,12 +366,24 @@ def persistence_baseline(train: pd.DataFrame, target: str,
 
     def reference(frame: pd.DataFrame) -> np.ndarray:
         # The origin where the frame has one; otherwise the row's own time.
+        #
+        # The side differs, and it matters. At an ORIGIN the observation is
+        # available -- that is what "issue time" means -- so the lookup is
+        # inclusive. On a plain series the row's own observation is the thing
+        # being predicted, so the lookup must stop strictly before it.
+        #
+        # Getting this wrong is quiet: an exclusive lookup at the origin
+        # makes the reference one step staler than the forecasts it is
+        # scoring, which inflates everyone's skill. Measured on the building
+        # example, a persistence ARCHITECTURE scored 0.052 against a
+        # persistence REFERENCE, when the only honest answer is zero.
         if "analysis_time" in frame.columns:
             at = pd.DatetimeIndex(frame["analysis_time"]).to_numpy()
+            side = "right"
         else:
             at = pd.DatetimeIndex(frame[date_col]).to_numpy()
-        # Strictly before, so a row never reads its own observation.
-        pos = np.searchsorted(times, at, side="left") - 1
+            side = "left"
+        pos = np.searchsorted(times, at, side=side) - 1
         out = np.where(pos >= 0, values[np.clip(pos, 0, len(values) - 1)],
                        np.nan)
         return np.where(np.isfinite(out), out, overall)
