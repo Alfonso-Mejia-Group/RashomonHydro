@@ -24,9 +24,9 @@
       d.appendChild(val);
       return d;
     };
-    probe.appendChild(cell("flexible ceiling", B.fmt(ce.flexible_rmse, 3) + " °C"));
-    probe.appendChild(cell("unregularised OLS", B.fmt(ce.ols_rmse, 3) + " °C"));
-    probe.appendChild(cell("regularised linear", B.fmt(ce.regularised_linear_rmse, 3) + " °C",
+    probe.appendChild(cell("flexible ceiling", B.fmt(ce.flexible_rmse, 3) + B.units()));
+    probe.appendChild(cell("unregularised OLS", B.fmt(ce.ols_rmse, 3) + B.units()));
+    probe.appendChild(cell("regularised linear", B.fmt(ce.regularised_linear_rmse, 3) + B.units(),
       simple ? "var(--good)" : undefined));
     probe.appendChild(cell("penalty for linear",
       (ce.linear_penalty_fraction >= 0 ? "+" : "") + B.fmt(ce.linear_penalty_fraction * 100, 1) + "%",

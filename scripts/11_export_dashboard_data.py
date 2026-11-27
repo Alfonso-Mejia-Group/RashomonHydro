@@ -309,8 +309,36 @@ def report_selection_bias(rows: list, label: str) -> None:
         print("     -- select chose the model that is also best on holdout")
 
 
+#: Optional project manifest. When present it supplies the axes, the metric
+#: list and every label the page shows, so nothing about one reservoir is
+#: compiled into the framework. Absent, the module defaults apply and the
+#: behaviour is exactly what it was -- which is what lets this land
+#: incrementally rather than as a flag day.
+MANIFEST_PATH = (Path(__file__).resolve().parents[1]
+                 / "framework" / "examples" / "guntersville.yaml")
+
+
+def _load_manifest():
+    if not MANIFEST_PATH.exists():
+        return None
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from framework import manifest as _mf
+        man = _mf.load(MANIFEST_PATH)
+        tx.configure(man)
+        print(f"manifest: {man.name} -- axes {list(man.axis_names)}, "
+              f"{len(man.metrics)} metrics", flush=True)
+        return man
+    except Exception as exc:                                  # noqa: BLE001
+        # A manifest that cannot be read must not silently become different
+        # defaults; say so and stop, rather than exporting a bench that is not
+        # the one that was asked for.
+        raise SystemExit(f"manifest {MANIFEST_PATH} failed to load: {exc}")
+
+
 def main() -> None:
     t0 = time.time()
+    man = _load_manifest()
     # target_join="left" keeps hours where the predictors exist but the gage
     # does not. add_ma_columns now rolls over a fixed DURATION rather than a
     # fixed row count, so a window never averages across one of those holes.
@@ -319,8 +347,25 @@ def main() -> None:
 
     payload = {
         "generated": pd.Timestamp.utcnow().strftime("%Y-%m-%d %H:%M UTC"),
-        "target": cfg.TARGET,
-        "acceptance_mse": cfg.MSE_ACCEPTANCE,
+        "target": man.target if man else cfg.TARGET,
+        # Everything the page prints about WHAT is being modelled comes from
+        # here. The dashboard used to carry "Guntersville Taildeck · TVA /
+        # Browns Ferry Nuclear" in its markup, which made a general tool look
+        # like one reservoir's.
+        "project": {
+            "name": man.name if man else "",
+            "title": man.title if man else "",
+            "description": (man.raw.get("project", {}).get("description", "")
+                            if man else ""),
+            "units": man.units if man else "",
+        },
+        "axes": [
+            {"name": a.name, "label": a.label, "weight": a.weight,
+             "description": a.description}
+            for a in (man.axes if man else ())
+        ],
+        "acceptance_mse": (man.evaluation.get("acceptance", cfg.MSE_ACCEPTANCE)
+                           if man else cfg.MSE_ACCEPTANCE),
         "windows": {
             "train_end": SELECT_START.strftime("%Y-%m-%d"),
             "select_start": SELECT_START.strftime("%Y-%m-%d"),
@@ -331,6 +376,11 @@ def main() -> None:
             # Ranking happens on select; test is read once, afterwards.
             "ranked_on": "select",
             "reported_on": "test",
+            "test_end_reason": (man.windows.test_end_reason if man else ""),
+            "exclusions": [
+                {"from": e.start, "to": e.end, "reason": e.reason}
+                for e in (man.exclusions if man else ())
+            ],
         },
         "metrics": [
             {"name": m.name, "axis": m.axis, "higher_is_better": m.higher_is_better,

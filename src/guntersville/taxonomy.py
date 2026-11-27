@@ -107,6 +107,48 @@ AXES: tuple = ("accuracy", "maintainability", "interpretability")
 
 METRIC_BY_NAME = {m.name: m for m in METRICS}
 
+#: Set by :func:`configure`. None means the module-level defaults above are in
+#: force, which is the Guntersville reading of the three axes.
+ACTIVE_MANIFEST = None
+
+
+def configure(manifest) -> None:
+    """Replace the axes and metrics with a project manifest's.
+
+    The defaults above stay as the fallback, so a caller that never calls this
+    gets exactly the behaviour it had before -- which is what makes the
+    generalisation safe to land incrementally.
+
+    Rebinding module-level names is not elegant, but AXES and METRICS are read
+    as module attributes in a handful of places and threading a config object
+    through all of them would be a larger change than the one being made. The
+    rule for anything reading these: use ``taxonomy.AXES``, never
+    ``from taxonomy import AXES`` -- the latter captures the value at import
+    and would silently ignore this call.
+    """
+    global AXES, METRICS, METRIC_BY_NAME, ACTIVE_MANIFEST
+
+    axes = manifest.axis_names
+    if len(axes) != 3:
+        raise ValueError(f"exactly three axes required, got {axes}")
+
+    built = []
+    for spec in manifest.metrics:
+        built.append(Metric(
+            name=spec.name,
+            axis=spec.axis,
+            higher_is_better=spec.higher_is_better,
+            description=spec.params.get("description", ""),
+            native_unit_interval=spec.native_unit_interval,
+            probabilistic_only=bool(
+                spec.params.get("requires") == "probabilistic"),
+        ))
+
+    AXES = tuple(axes)
+    METRICS = tuple(built)
+    METRIC_BY_NAME = {m.name: m for m in METRICS}
+    ACTIVE_MANIFEST = manifest
+
 
 def metrics_for(output_type: OutputType) -> list:
     """Metrics in play for the requested output type."""
