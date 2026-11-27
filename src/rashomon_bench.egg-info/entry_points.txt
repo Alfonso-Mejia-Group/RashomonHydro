@@ -1,5 +1,0 @@
-[console_scripts]
-rashomon = rashomon.cli:main
-
-[rashomon.datasources]
-guntersville_taildeck = guntersville.sources:TaildeckSource
