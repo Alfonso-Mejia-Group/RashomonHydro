@@ -19,24 +19,9 @@ That boundary is honest rather than convenient: the core loop is the part
 that has to be general for the framework's claim to mean anything, so it is
 the part that is general first. The rest is work, not doubt.
 
-One omission deserves naming, because it changes results rather than merely
-limiting scope: THIS RUNNER IGNORES `transformations`. Every manifest
-declares `moving_average_hours`, and every candidate here is fitted on raw
-contemporaneous columns instead. Script 11 applies them for the reservoir;
-nothing applies them here.
-
-That is not a small difference. On the appliances example it is most of why
-no model beats a weekly-profile baseline: predicting a spiky, human-driven
-quantity from instantaneous sensor readings with no temporal context is
-close to hopeless, and the published work on that dataset uses lagged
-features to get anywhere.
-
-It is left undone deliberately rather than approximated. Moving averages are
-what SIZE THE EMBARGO in this framework -- a 336-hour window reaching across
-a split boundary is exactly the leak the embargo exists to prevent -- so
-adding them without the embargo would produce better-looking numbers by
-breaking the discipline the whole project is about. Better a runner that is
-visibly incomplete than one that is quietly wrong.
+Transformations ARE applied, together with the embargo that makes them
+safe: see framework/transforms.py, and framework/test_embargo.py for the
+step-function measurement that sizes it.
 """
 from __future__ import annotations
 
@@ -54,6 +39,7 @@ sys.path.insert(0, str(ROOT))
 
 from framework import manifest as mf          # noqa: E402
 from framework import registry as reg         # noqa: E402
+from framework import transforms as tfm       # noqa: E402
 from guntersville import complexity as cx     # noqa: E402
 from guntersville import repository as repo   # noqa: E402
 from guntersville import scoring as sc        # noqa: E402
@@ -156,6 +142,27 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
     select_end = pd.Timestamp(man.windows.select_end, tz=tz)
     test_end = pd.Timestamp(man.windows.test_end, tz=tz)
 
+    # -- transformations, and the embargo that makes them safe ------------- #
+    #
+    # These arrive together or not at all. A moving average is a window, a
+    # window near a boundary reaches across it, and the embargo is the width
+    # of that reach. Applying the first without the second buys better
+    # numbers by breaking the split, which is the one thing this project
+    # cannot afford to do quietly.
+    trans = man.transformations or {}
+    frame, groups = tfm.expand(frame, date_col, groups, trans, target=man.target)
+    emb = tfm.embargo_hours(trans.get("moving_average_hours"),
+                            trans.get("alignment"),
+                            trans.get("interpolation_max_gap_hours", 0))
+    if trans.get("moving_average_hours"):
+        print(f"  transform ma={trans.get('moving_average_hours')} "
+              f"align={trans.get('alignment')} -> {len(groups)} feature sets")
+        centred = "center" in (trans.get("alignment") or [])
+        why = ("centred windows reach forward, plus the interpolation gap"
+               if centred else
+               "interpolation only; right-aligned windows are causal")
+        print(f"  embargo  {emb:g} h before the training boundary  ({why})")
+
     ref_factory = _resolve_reference(man)
     customs = _custom_metrics(man)
     if customs and not quiet:
@@ -171,12 +178,17 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
 
     rows = []
     wanted_groups = set(only_groups or [])
-    for gname, cols in src.feature_groups().items():
+    for gname, cols in groups.items():
         if wanted_groups and gname not in wanted_groups:
             continue
         cols = [c for c in cols if c in frame.columns]
         sub = frame.dropna(subset=cols)
-        tr = sub[sub[date_col] < train_end]
+        # The embargo comes off the TRAINING side. The held-out window is
+        # what the model is judged on; shortening it would both weaken the
+        # test and discard the rows nearest the boundary, which are the ones
+        # a model fitted up to it should handle best.
+        tr = tfm.apply_embargo(sub[sub[date_col] < train_end],
+                               date_col, train_end, emb)
         te = sub[(sub[date_col] >= select_end) & (sub[date_col] < test_end)]
         tr_fit = tr[tr[man.target].notna()]
         te_sc = te[te[man.target].notna()]
