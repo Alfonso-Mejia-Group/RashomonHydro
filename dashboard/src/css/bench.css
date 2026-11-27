@@ -1,3 +1,85 @@
+/* ==========================================================================
+   Fonts -- embedded, not fetched.
+   ==========================================================================
+
+   IBM Plex Sans and IBM Plex Mono, (c) 2019 IBM Corp, under the SIL Open
+   Font License 1.1. Full licence in src/fonts/LICENSE.txt, which the OFL
+   requires travel with the files.
+
+   These used to load from fonts.googleapis.com, and that quietly broke the
+   one property this artifact is supposed to have. The dashboard is a single
+   HTML file meant to be opened from disk -- handed to a reviewer, attached
+   to a submission, read in five years. Opened without a network it fell back
+   to system-ui, and not only in appearance: Plex measures 186.1px where the
+   fallback measures 173.5px on the same string, so the LAYOUT reflowed. A
+   reader offline saw a different page and had no way to know it.
+
+   It also meant the file phoned out to a third party on open, which is a
+   poor property for a paper supplement and is blocked outright on some
+   institutional networks.
+
+   Latin subset only, 144 KB over seven faces. Four glyphs in this dashboard
+   fall outside it -- U+2500 box drawing, U+2192 arrow, U+25CB, U+25B8 -- and
+   they fall back to a system font. That is not a regression: Google's Plex
+   subsets do not carry them either, so they fell back before too. Embedding
+   reproduces exactly what was on screen, minus the network.
+
+   The url()s below are RELATIVE so the dev server at src/index.html resolves
+   them from disk. dashboard/build.py rewrites each one into a base64 data
+   URI when it builds dist/index.html, which is what makes that file
+   self-contained. Do not change these to absolute paths.
+   ========================================================================== */
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/sans-400.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("fonts/sans-500.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("fonts/sans-600.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("fonts/sans-700.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/mono-400.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("fonts/mono-500.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("fonts/mono-600.woff2") format("woff2");
+}
+
 :root {
     --ground:        #EEF2F4;
     --surface:       #FFFFFF;
