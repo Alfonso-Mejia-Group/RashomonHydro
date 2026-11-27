@@ -40,10 +40,10 @@ sys.path.insert(0, str(ROOT))
 from framework import manifest as mf          # noqa: E402
 from framework import registry as reg         # noqa: E402
 from framework import transforms as tfm       # noqa: E402
-from guntersville import complexity as cx     # noqa: E402
-from guntersville import repository as repo   # noqa: E402
-from guntersville import scoring as sc        # noqa: E402
-from guntersville import taxonomy as tx       # noqa: E402
+from rashomon import complexity as cx     # noqa: E402
+from rashomon import repository as repo   # noqa: E402
+from rashomon import scoring as sc        # noqa: E402
+from rashomon import taxonomy as tx       # noqa: E402
 
 
 def _resolve_source(man):

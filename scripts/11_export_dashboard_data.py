@@ -20,13 +20,13 @@ import numpy as np
 import pandas as pd
 
 from guntersville import availability as av
-from guntersville import complexity as cx
+from rashomon import complexity as cx
 from guntersville import config as cfg
 from guntersville import data as gdata
 from guntersville import features as feat
-from guntersville import repository as repo
-from guntersville import scoring as sc
-from guntersville import taxonomy as tx
+from rashomon import repository as repo
+from rashomon import scoring as sc
+from rashomon import taxonomy as tx
 
 # Three partitions, ordered and disjoint, as Algorithm 2 specifies:
 #
@@ -388,7 +388,7 @@ def main() -> None:
              "description": m.description}
             for m in tx.METRICS
         ],
-        "provenance": __import__("guntersville.provenance", fromlist=["x"]).stamp(seed=0),
+        "provenance": __import__("rashomon.provenance", fromlist=["x"]).stamp(seed=0),
         "uses": {},
     }
 

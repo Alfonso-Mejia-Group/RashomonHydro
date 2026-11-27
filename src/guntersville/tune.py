@@ -20,8 +20,8 @@ from sklearn.decomposition import PCA
 from sklearn.linear_model import LinearRegression
 
 from . import config as cfg
-from .models import SvmLinear
-from .rcompat import create_time_slices
+from rashomon.models import SvmLinear
+from rashomon.rcompat import create_time_slices
 
 
 @dataclass

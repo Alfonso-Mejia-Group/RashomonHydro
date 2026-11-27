@@ -33,7 +33,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from guntersville import taxonomy as tx  # noqa: E402
+from rashomon import taxonomy as tx  # noqa: E402
 
 DEFAULT_DATA = ROOT / "dashboard" / "data" / "bench.json"
 SHIM = ROOT / "dashboard" / "tools" / "rank.js"

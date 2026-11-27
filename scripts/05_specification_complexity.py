@@ -9,8 +9,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import numpy as np, pandas as pd
-from guntersville import complexity as cx, config as cfg, data as gdata, features as feat, metrics as gm
-from guntersville.models import GaussprLinear, GaussianGLM, PrincipalComponentRegression, SvmLinear
+from guntersville import config as cfg, data as gdata, features as feat
+from rashomon import complexity as cx, metrics as gm
+from rashomon.models import GaussprLinear, GaussianGLM, PrincipalComponentRegression, SvmLinear
 
 pd.set_option("display.width", 260)
 

@@ -4,7 +4,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import numpy as np, pandas as pd
-from guntersville import availability as av, config as cfg, features as feat, rashomon as rash
+from guntersville import availability as av, config as cfg, features as feat
+from rashomon import sets as rash
 pd.set_option("display.width", 250)
 
 print("="*100); print("INPUT AVAILABILITY BY TASK"); print("="*100)
