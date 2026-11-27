@@ -3,11 +3,11 @@
 Three projects, one framework. Run any of them:
 
 ```
-python framework/run_manifest.py framework/examples/building/building.yaml
-python framework/run_manifest.py framework/examples/guntersville.yaml
+python -m rashomon.cli framework/examples/building/building.yaml
+python -m rashomon.cli framework/examples/guntersville.yaml
 
 python framework/examples/appliances/fetch_data.py        # 11.4 MB, once
-python framework/run_manifest.py framework/examples/appliances/appliances.yaml
+python -m rashomon.cli framework/examples/appliances/appliances.yaml
 ```
 
 Check they all still hold together, in seconds and without fitting anything:
@@ -153,13 +153,13 @@ python framework/test_embargo.py
 ## Writing your own
 
 1. **An adapter.** A class with `load()`, `feature_groups()` and `describe()`.
-   See `framework/protocols.py` for the contract and
+   See `src/rashomon/protocols.py` for the contract and
    `building/sources.py` for one that imports nothing from the framework —
    which is the check on whether the protocol is really self-contained.
 2. **A manifest.** Copy either YAML. It is validated against
-   `framework/manifest.schema.json` on load, and every fault is reported at
+   `src/rashomon/manifest.schema.json` on load, and every fault is reported at
    once rather than one per run.
-3. **Metrics.** Start with the builtins; `framework/registry.py` lists them.
+3. **Metrics.** Start with the builtins; `src/rashomon/registry.py` lists them.
    For anything the framework could not have anticipated — a demand charge
    window, a regulatory threshold — write a function and name it by import
    path, as `building.yaml` does for `peak_window_skill`. No packaging, no

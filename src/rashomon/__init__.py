@@ -26,7 +26,7 @@ convenient to say they were.
     rashomon.provenance    run stamps
 
 A project supplies its own data through the DataSource protocol in
-framework/protocols.py and describes itself in a manifest; see
+src/rashomon/protocols.py and describes itself in a manifest; see
 framework/examples/ for three that do.
 """
 

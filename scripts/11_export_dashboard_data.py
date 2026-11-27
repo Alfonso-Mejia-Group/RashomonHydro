@@ -323,7 +323,7 @@ def _load_manifest():
         return None
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-        from framework import manifest as _mf
+        from rashomon import manifest as _mf
         man = _mf.load(MANIFEST_PATH)
         tx.configure(man)
         print(f"manifest: {man.name} -- axes {list(man.axis_names)}, "

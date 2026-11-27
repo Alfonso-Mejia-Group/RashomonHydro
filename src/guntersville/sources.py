@@ -35,7 +35,7 @@ from . import features as feat
 class TaildeckSource:
     """Hourly water temperature at the Browns Ferry Taildeck station.
 
-    Satisfies the DataSource protocol in framework/protocols.py.
+    Satisfies the DataSource protocol in src/rashomon/protocols.py.
     """
 
     def __init__(self, root: str | None = None, target_join: str = "left"):

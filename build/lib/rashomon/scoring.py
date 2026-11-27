@@ -1,0 +1,334 @@
+"""Compute the taxonomy's metrics for a fitted candidate.
+
+Every metric is expressed as a skill score against a **named reference
+baseline**, so a value means the same thing across candidates and across
+datasets. The baseline is climatology by default -- the hour-of-year mean -- with
+persistence available for forecast work.
+
+Skill scores are clipped at 0 rather than allowed to go negative. A model worse
+than the baseline is worse than the baseline; how much worse does not usefully
+order it against another model that is also worse.
+"""
+
+from __future__ import annotations
+
+import time
+
+import numpy as np
+import pandas as pd
+
+from . import interpret as ip
+from . import metrics as gm
+
+
+# --------------------------------------------------------------------------- #
+# Reference baselines
+# --------------------------------------------------------------------------- #
+
+def climatology_baseline(train: pd.DataFrame, target: str,
+                         date_col: str = "date") -> callable:
+    """Hour-of-year mean from the training record, interpolated across gaps.
+
+    The honest reference for a seasonal quantity: any model that cannot beat the
+    seasonal cycle has not learned anything about the system.
+
+    An hour-of-year the training record never covered used to fall back to the
+    ANNUAL mean. For a quantity with a 17 degC seasonal range that is not a
+    neutral default -- it is the seasonal cycle deleted, and it lands hardest
+    exactly where coverage is thin. On this record the gage starts 2021-08-01
+    and is out 2022-07 to 2022-10, so July hour-of-year keys had no coverage at
+    all before the 2023-07-01 train cut and resolved to 17.46 degC against
+    observations near 29. That hit 16.7% of the selection window and 13.4% of
+    the test window, wrong by ~12 degC on those rows.
+
+    Because skill is ``1 - MSE/MSE_ref``, an inflated reference error flatters
+    every candidate measured against it -- the bug does not move the ranking so
+    much as inflate the whole scale, which is worse, because it is invisible in
+    a comparison and wrong in a citation.
+
+    Interpolating along the hour-of-year index carries the seasonal cycle
+    through a gap, which is what a climatology is for. Concatenating three
+    copies before interpolating lets a gap spanning New Year fill from both
+    sides rather than flat-filling off one end. The annual mean survives only
+    for keys outside the observed range entirely.
+    """
+    key = train[date_col].dt.dayofyear * 24 + train[date_col].dt.hour
+    table = train.groupby(key)[target].mean()
+
+    full = table.reindex(range(1, 367 * 24))
+    filled = (pd.concat([full, full, full])
+              .interpolate(method="linear", limit_direction="both")
+              .iloc[len(full):2 * len(full)])
+    filled.index = full.index
+    overall = float(train[target].mean())
+
+    def predict(frame: pd.DataFrame) -> np.ndarray:
+        k = frame[date_col].dt.dayofyear * 24 + frame[date_col].dt.hour
+        return k.map(filled).fillna(overall).to_numpy(dtype="float64")
+
+    return predict
+
+
+def skill(pred, obs, ref) -> float:
+    """1 - MSE/MSE_ref, clipped at 0."""
+    mse_m = gm.mse(pred, obs)
+    mse_r = gm.mse(ref, obs)
+    if not np.isfinite(mse_r) or mse_r <= 0:
+        return np.nan
+    return float(np.clip(1.0 - mse_m / mse_r, 0.0, 1.0))
+
+
+# --------------------------------------------------------------------------- #
+# Accuracy
+# --------------------------------------------------------------------------- #
+
+def level_skill(pred, obs, ref) -> float:
+    """Volumetric accuracy -- what seasonal and budget decisions bind on."""
+    return skill(pred, obs, ref)
+
+
+def tail_skill(pred, obs, ref, quantile: float = 0.9) -> float:
+    """Skill restricted to the upper decile of observations.
+
+    Thermal compliance is a tail event: an NPDES or ultimate-heat-sink breach
+    happens at the top of the distribution, not the middle. A model can win on
+    Level and lose here, which is the ranking inversion the taxonomy warns about.
+    """
+    o = np.asarray(obs, dtype="float64").ravel()
+    p = np.asarray(pred, dtype="float64").ravel()
+    r = np.asarray(ref, dtype="float64").ravel()
+    cut = np.nanquantile(o, quantile)
+    mask = o >= cut
+    if mask.sum() < 10:
+        return np.nan
+    return skill(p[mask], o[mask], r[mask])
+
+
+def shape_skill(pred, obs, ref, window: int = 24 * 7) -> float:
+    """Agreement on peak magnitude and timing within rolling windows.
+
+    Scheduling decisions -- reservoir release, unit commitment -- bind on when the
+    peak arrives, not on the average level. Scored as the complement of the
+    normalised peak-timing and peak-magnitude error, relative to the baseline.
+    """
+    o = pd.Series(np.asarray(obs, dtype="float64").ravel())
+    p = pd.Series(np.asarray(pred, dtype="float64").ravel())
+    r = pd.Series(np.asarray(ref, dtype="float64").ravel())
+    n = len(o) // window
+    if n < 2:
+        return np.nan
+
+    def peak_error(series):
+        t_err, m_err = [], []
+        for i in range(n):
+            lo, hi = i * window, (i + 1) * window
+            seg_o, seg_s = o.iloc[lo:hi], series.iloc[lo:hi]
+            if seg_o.isna().all() or seg_s.isna().all():
+                continue
+            t_err.append(abs(int(seg_s.values.argmax()) - int(seg_o.values.argmax())))
+            m_err.append(abs(float(seg_s.max()) - float(seg_o.max())))
+        if not t_err:
+            return np.nan
+        return float(np.mean(t_err) / window + np.mean(m_err) / max(o.std(), 1e-9))
+
+    e_model, e_ref = peak_error(p), peak_error(r)
+    if not np.isfinite(e_model) or not np.isfinite(e_ref) or e_ref <= 0:
+        return np.nan
+    return float(np.clip(1.0 - e_model / e_ref, 0.0, 1.0))
+
+
+def crps_skill(model, X, obs, ref) -> float:
+    """CRPS skill against the baseline, for models emitting a distribution."""
+    if not hasattr(model, "predict_sd"):
+        return np.nan
+    mu = model.predict(X)
+    sd = model.predict_sd(X, include_noise=False)
+    crps_m = gm.crps_gaussian(mu, sd, obs)
+    # Baseline distribution: the reference mean with the training residual spread.
+    ref_sd = np.full(len(obs), float(np.nanstd(np.asarray(obs) - np.asarray(ref))))
+    crps_r = gm.crps_gaussian(ref, ref_sd, obs)
+    if not np.isfinite(crps_r) or crps_r <= 0:
+        return np.nan
+    return float(np.clip(1.0 - crps_m / crps_r, 0.0, 1.0))
+
+
+# --------------------------------------------------------------------------- #
+# Maintainability
+# --------------------------------------------------------------------------- #
+
+def drift_robustness(model_factory, train, test, cols, target,
+                     date_col: str = "date", months: int = 3) -> float:
+    """Skill retained per month since the last fit.
+
+    Fit once at the start of the evaluation period, then score each subsequent
+    month. The reported value is the ratio of the last month's skill to the
+    first's -- 1.0 means no decay, which sets the retraining cadence.
+    """
+    model = model_factory().fit(train[cols], train[target])
+    ref = climatology_baseline(train, target, date_col)
+    month = test[date_col].dt.tz_localize(None).dt.to_period("M")
+    periods = month.unique()
+    if len(periods) < 2:
+        return np.nan
+
+    scores = []
+    for period in periods:
+        chunk = test[month == period]
+        if len(chunk) < 50:
+            continue
+        scores.append(skill(model.predict(chunk[cols]), chunk[target], ref(chunk)))
+    scores = [s for s in scores if np.isfinite(s)]
+    if len(scores) < 2 or scores[0] <= 0:
+        return np.nan
+    return float(np.clip(scores[-1] / scores[0], 0.0, 1.0))
+
+
+def input_loss_robustness(model, X, obs, ref) -> float:
+    """Skill retained with the worst single feed unavailable.
+
+    Models that can marginalise a missing input analytically do so; the rest fall
+    back to mean substitution, which is what a deployment would otherwise have to
+    do. The distinction the taxonomy draws -- graceful versus silent failure -- is
+    exactly this, and it is why the fallback is not hidden.
+    """
+    base = skill(model.predict(X), obs, ref)
+    if not np.isfinite(base) or base <= 0 or X.shape[1] < 2:
+        return np.nan
+    worst = base
+    for j in range(X.shape[1]):
+        if hasattr(model, "predict_with_missing"):
+            pred, _ = model.predict_with_missing(X, missing=[X.columns[j]])
+        else:
+            Xd = X.copy()
+            Xd.iloc[:, j] = X.iloc[:, j].mean()
+            pred = model.predict(Xd)
+        worst = min(worst, skill(pred, obs, ref))
+    return float(np.clip(worst / base, 0.0, 1.0))
+
+
+# --------------------------------------------------------------------------- #
+# Interpretability
+# --------------------------------------------------------------------------- #
+
+#: Share of parameters carrying physical meaning, by family. A model acting on
+#: rotated components has parameters that are combinations of inputs rather than
+#: inputs, so they carry less physical meaning even though the map is linear.
+_PHYSICAL_PARAMETER_SHARE = {
+    "GaussprLinear": 1.0,
+    "GaussianGLM": 1.0,
+    "SvmLinear": 1.0,
+    "Ridge": 1.0,
+    "Lasso": 1.0,
+    "ElasticNet": 1.0,
+    "HuberRegressor": 1.0,
+    "PrincipalComponentRegression": 0.4,   # acts on rotated components
+    "RandomForestRegressor": 0.15,         # split thresholds, not coefficients
+    "ExtraTreesRegressor": 0.15,
+    "HistGradientBoostingRegressor": 0.1,
+    "MLPRegressor": 0.05,
+}
+
+#: Share of reruns identical given pinned inputs and seed.
+_REPRODUCIBILITY = {
+    "GaussprLinear": 1.0,      # closed-form solve
+    "GaussianGLM": 1.0,
+    "PrincipalComponentRegression": 1.0,
+    "Ridge": 1.0,
+    "Lasso": 0.98,             # coordinate descent, tolerance-dependent
+    "ElasticNet": 0.98,
+    "HuberRegressor": 0.95,
+    "SvmLinear": 0.95,         # iterative SMO
+    "RandomForestRegressor": 0.9,          # seeded, but thread-order sensitive
+    "ExtraTreesRegressor": 0.9,
+    "HistGradientBoostingRegressor": 0.9,
+    "MLPRegressor": 0.7,       # stochastic optimisation
+}
+
+
+def feature_attribution(model, X, background) -> float:
+    """How concentrated the exact Shapley attribution is.
+
+    1.0 means one feature explains the output; low means the explanation is
+    spread thin. Reported as ``1 - (features carrying 90% / total features)``.
+    """
+    try:
+        imp = ip.importance(model, X, background)
+    except TypeError:
+        return np.nan
+    if imp.empty:
+        return np.nan
+    need = ip.concentration(imp, 0.9)
+    return float(np.clip(1.0 - (need - 1) / max(len(imp) - 1, 1), 0.0, 1.0))
+
+
+def _family_name(model) -> str:
+    """Name of the estimator, unwrapping a scaling pipeline."""
+    steps = getattr(model, "named_steps", None)
+    if steps:
+        return type(list(steps.values())[-1]).__name__
+    return type(model).__name__
+
+
+def structural_transparency(model, n_features: int, effective_dof: float) -> float:
+    """Physical meaning of the parameters, discounted by how many there are."""
+    share = _PHYSICAL_PARAMETER_SHARE.get(_family_name(model), 0.2)
+    if np.isfinite(effective_dof) and n_features > 0:
+        # Spending fewer effective parameters than features is a transparency
+        # gain: the fit is simpler than the design allows.
+        thrift = float(np.clip(1.0 - effective_dof / (n_features + 1), 0.0, 1.0))
+    else:
+        thrift = 0.5
+    return float(np.clip(0.6 * share + 0.4 * thrift, 0.0, 1.0))
+
+
+def reproducibility(model) -> float:
+    return _REPRODUCIBILITY.get(_family_name(model), 0.5)
+
+
+# --------------------------------------------------------------------------- #
+# Bundle
+# --------------------------------------------------------------------------- #
+
+def score_candidate(model, model_factory, train, test, cols, target,
+                    date_col: str = "date", effective_dof: float = np.nan,
+                    n_inputs: int = None, ref_fn=None) -> dict:
+    """Every taxonomy metric for one fitted candidate, plus gate inputs.
+
+    `ref_fn` is the reference baseline, as a callable from frame to array.
+    It defaults to the hour-of-year climatology, which is the right choice for
+    a quantity governed by season and the wrong one for a quantity governed by
+    the working week -- so a project whose target is the latter passes its own.
+    The manifest makes this an explicit field precisely because every accuracy
+    number downstream is a ratio against it: a reference chosen badly does not
+    make the scores wrong, it makes them flattering, which is harder to see.
+    """
+    if ref_fn is None:
+        ref_fn = climatology_baseline(train, target, date_col)
+    ref_te = ref_fn(test)
+    Xte, yte = test[cols], test[target]
+
+    t0 = time.perf_counter()
+    pred = model.predict(Xte)
+    runtime = (time.perf_counter() - t0) / max(len(Xte), 1) * 24  # per 24-step run
+
+    return {
+        # accuracy
+        "level_skill": level_skill(pred, yte, ref_te),
+        "shape_skill": shape_skill(pred, yte, ref_te),
+        "tail_skill": tail_skill(pred, yte, ref_te),
+        "crps_skill": crps_skill(model, Xte, yte, ref_te),
+        # maintainability
+        "drift_robustness": drift_robustness(model_factory, train, test, cols,
+                                             target, date_col),
+        "input_loss_robustness": input_loss_robustness(model, Xte, yte, ref_te),
+        "dependency_surface": int(n_inputs if n_inputs is not None else len(cols)),
+        # interpretability
+        "feature_attribution": feature_attribution(model, Xte, train[cols]),
+        "structural_transparency": structural_transparency(
+            model, len(cols), effective_dof),
+        "reproducibility": reproducibility(model),
+        # gate inputs
+        "runtime_seconds": float(runtime),
+        "is_probabilistic": hasattr(model, "predict_sd"),
+        "inputs_available": True,
+    }

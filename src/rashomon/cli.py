@@ -1,6 +1,6 @@
 """Run any manifest end to end: data -> candidates -> three axes -> ranking.
 
-    python framework/run_manifest.py framework/examples/building/building.yaml
+    python -m rashomon.cli framework/examples/building/building.yaml
 
 This is the file that turns the generalisation from a claim into something
 testable. Everything it does is driven by the manifest: which adapter supplies
@@ -20,30 +20,28 @@ that has to be general for the framework's claim to mean anything, so it is
 the part that is general first. The rest is work, not doubt.
 
 Transformations ARE applied, together with the embargo that makes them
-safe: see framework/transforms.py, and framework/test_embargo.py for the
+safe: see src/rashomon/transforms.py, and framework/test_embargo.py for the
 step-function measurement that sizes it.
 """
 from __future__ import annotations
 
 import argparse
-import sys
 import time
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-sys.path.insert(0, str(ROOT))
-
-from framework import manifest as mf          # noqa: E402
-from framework import registry as reg         # noqa: E402
-from framework import transforms as tfm       # noqa: E402
-from rashomon import complexity as cx     # noqa: E402
-from rashomon import repository as repo   # noqa: E402
-from rashomon import scoring as sc        # noqa: E402
-from rashomon import taxonomy as tx       # noqa: E402
+# Plain relative imports. This module used to prepend the repository's src/
+# and root to sys.path, which worked only when it was run from a checkout.
+# An installed package has no repository around it, and a library that edits
+# sys.path on import is a library that breaks whatever imported it.
+from . import complexity as cx
+from . import manifest as mf
+from . import registry as reg
+from . import repository as repo
+from . import scoring as sc
+from . import taxonomy as tx
+from . import transforms as tfm
 
 
 def _resolve_source(man):
@@ -58,7 +56,7 @@ def _resolve_source(man):
         if not callable(getattr(src, method, None)):
             raise SystemExit(
                 f"{man.adapter}: does not satisfy the DataSource protocol -- "
-                f"no {method}(). See framework/protocols.py.")
+                f"no {method}(). See src/rashomon/protocols.py.")
     return src
 
 

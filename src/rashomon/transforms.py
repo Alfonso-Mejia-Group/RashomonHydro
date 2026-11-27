@@ -34,18 +34,13 @@ here, and `add_moving_averages` refuses to.
 """
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import numpy as np
 import pandas as pd
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 #: Reused rather than rewritten. A second implementation of a rolling mean is
 #: a second set of edge cases, and this one is already tested against the R
 #: original and handles gaps by DURATION rather than by row count.
-from rashomon.rcompat import roll_mean_time   # noqa: E402
+from .rcompat import roll_mean_time
 
 
 def step_hours(when: pd.Series) -> float:
