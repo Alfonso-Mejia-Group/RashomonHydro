@@ -100,7 +100,9 @@ def _custom_metrics(man):
     return out
 
 
-def run(manifest_path: str, top: int = 8, quiet: bool = False) -> pd.DataFrame:
+def run(manifest_path: str, top: int = 8, quiet: bool = False,
+        families: list | None = None,
+        only_groups: list | None = None) -> pd.DataFrame:
     t0 = time.time()
     man = mf.load(manifest_path)
     tx.configure(man)                     # axes and metrics now come from here
@@ -145,9 +147,14 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False) -> pd.DataFrame:
     cards = {c.name: c for c in repo.build_repository(include_flexible=True)}
     wanted = {n for s in man.models for n in reg.resolve_models(s)}
     cards = {k: v for k, v in cards.items() if k in wanted}
+    if families:
+        cards = {k: v for k, v in cards.items() if k in set(families)}
 
     rows = []
-    for gname, cols in groups.items():
+    wanted_groups = set(only_groups or [])
+    for gname, cols in src.feature_groups().items():
+        if wanted_groups and gname not in wanted_groups:
+            continue
         cols = [c for c in cols if c in frame.columns]
         sub = frame.dropna(subset=cols)
         tr = sub[sub[date_col] < train_end]
@@ -161,10 +168,13 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False) -> pd.DataFrame:
         ref_fn = (ref_factory(tr_fit, man.target, date_col)
                   if ref_factory else None)
 
+        print(f"  {gname}: {len(cols)} features, {len(tr_fit):,} train / "
+              f"{len(te_sc):,} test rows", flush=True)
         for cname, card in sorted(cards.items()):
             ok, why = card.feasible(len(tr_fit), len(cols))
             if not ok:
                 continue
+            t_cand = time.time()
             try:
                 model = card.factory()
                 model.fit(tr_fit[cols], tr_fit[man.target])
@@ -200,8 +210,17 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False) -> pd.DataFrame:
 
             row.update({"model_id": f"{cname} - {gname}", "family": cname,
                         "feature_set": gname, "n_features": len(cols),
-                        "complexity_class": card.complexity_class})
+                        "complexity_class": card.complexity_class,
+                        "fit_seconds": round(time.time() - t_cand, 2)})
             rows.append(row)
+            # Printed per candidate, and flushed. A run that reports nothing
+            # for twenty minutes is indistinguishable from a hung one, and
+            # gets killed by the user on that assumption -- which is what
+            # happened the first time this was run on the reservoir example.
+            if not quiet:
+                print(f"    {cname:<22}{row['fit_seconds']:>7.1f}s  "
+                      f"skill {row.get('level_skill', float('nan')):.3f}",
+                      flush=True)
 
     if not rows:
         raise SystemExit("no candidate could be fitted; nothing to rank")
@@ -233,8 +252,15 @@ def main() -> int:
     ap.add_argument("manifest")
     ap.add_argument("--top", type=int, default=8)
     ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--families", default="",
+                    help="comma-separated subset, e.g. Ridge,GLM. The full "
+                         "repository on a wide feature set is expensive.")
+    ap.add_argument("--groups", default="",
+                    help="comma-separated feature groups to run.")
     a = ap.parse_args()
-    run(a.manifest, top=a.top, quiet=a.quiet)
+    run(a.manifest, top=a.top, quiet=a.quiet,
+        families=[f for f in a.families.split(",") if f],
+        only_groups=[g for g in a.groups.split(",") if g])
     return 0
 
 
