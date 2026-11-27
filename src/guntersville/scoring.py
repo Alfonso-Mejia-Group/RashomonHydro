@@ -291,9 +291,19 @@ def reproducibility(model) -> float:
 
 def score_candidate(model, model_factory, train, test, cols, target,
                     date_col: str = "date", effective_dof: float = np.nan,
-                    n_inputs: int = None) -> dict:
-    """Every taxonomy metric for one fitted candidate, plus gate inputs."""
-    ref_fn = climatology_baseline(train, target, date_col)
+                    n_inputs: int = None, ref_fn=None) -> dict:
+    """Every taxonomy metric for one fitted candidate, plus gate inputs.
+
+    `ref_fn` is the reference baseline, as a callable from frame to array.
+    It defaults to the hour-of-year climatology, which is the right choice for
+    a quantity governed by season and the wrong one for a quantity governed by
+    the working week -- so a project whose target is the latter passes its own.
+    The manifest makes this an explicit field precisely because every accuracy
+    number downstream is a ratio against it: a reference chosen badly does not
+    make the scores wrong, it makes them flattering, which is harder to see.
+    """
+    if ref_fn is None:
+        ref_fn = climatology_baseline(train, target, date_col)
     ref_te = ref_fn(test)
     Xte, yte = test[cols], test[target]
 
