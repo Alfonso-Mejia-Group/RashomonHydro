@@ -154,3 +154,97 @@ def write(path: str | Path, payload: dict) -> Path:
     p.write_text(json.dumps(payload, indent=1, ensure_ascii=False),
                  encoding="utf8")
     return p
+
+
+# --------------------------------------------------------------------------- #
+# Prediction traces
+# --------------------------------------------------------------------------- #
+
+#: Target points per window. The page draws a line a few hundred pixels wide,
+#: so a point per pixel is already generous and a point per sample is mostly
+#: payload. Guntersville's own export decimates to 3-hourly for the same
+#: reason.
+MAX_POINTS = 2200
+
+
+def _decimate(n: int) -> int:
+    """Stride that keeps a window under MAX_POINTS."""
+    return max(1, int(n // MAX_POINTS) + (1 if n % MAX_POINTS else 0))
+
+
+def build_series(man, ranked, traces: dict, frames_meta: dict,
+                 top: int = 24) -> dict:
+    """The predicted-vs-observed payload, for the top `top` candidates.
+
+    `traces` maps a candidate's model_id to its predictions and the rows they
+    were made on; `frames_meta` maps a feature-set label to the observed
+    series for each window.
+
+    Only the top candidates get traces, and that is a size decision rather
+    than a judgement: every candidate's numbers are already in the bench
+    payload, and nobody reads forty overlapping lines. The dashboard shows a
+    handful at a time in any case.
+
+    Keyed by the candidate's POSITION in the bench payload, because that is
+    what the page uses to join a row to its trace.
+    """
+    out_frames: dict = {}
+    out_series: dict = {}
+
+    order = list(ranked.index)[:top]
+    for pos, idx in enumerate(ranked.index):
+        if idx not in order:
+            continue
+        row = ranked.loc[idx]
+        mid = str(row.get("model_id", ""))
+        tr = traces.get(mid)
+        if not tr:
+            continue
+        label = str(row.get("feature_set_label") or row.get("feature_set", ""))
+        meta = frames_meta.get(label)
+        if not meta:
+            continue
+
+        if label not in out_frames:
+            base, ma, align = _split_label(label)
+            fr = {"ma": ma, "align": align,
+                  "step_hours": meta.get("step_hours", 1)}
+            for win in ("select", "holdout"):
+                w = meta.get(win)
+                if not w:
+                    continue
+                fr[win] = {"t": w["t"], "obs": w["obs"]}
+            out_frames[label] = fr
+
+        entry = {
+            "frame": label,
+            "model_id": mid,
+            "family": str(row.get("family", "")),
+            "feature_set": _split_label(label)[0],
+            "hyperparam": str(row.get("hyperparam", "")),
+            "n_features": int(row.get("n_features") or 0),
+        }
+        for win in ("select", "holdout"):
+            if win in tr:
+                entry[win] = tr[win]
+        out_series[str(pos)] = entry
+
+    return {
+        "generated": pd.Timestamp.utcnow().strftime("%Y-%m-%d %H:%M UTC"),
+        "target": man.target,
+        "units": man.units,
+        "note": (f"Predictions for the top {len(out_series)} candidates, "
+                 f"decimated for the page. Every candidate's scores are in "
+                 f"the bench payload; only the leaders carry a drawn line."),
+        "frames": out_frames,
+        "series": {"simulation": out_series},
+    }
+
+
+def decimated(times, values, stride: int):
+    """(t as hours since the epoch, rounded values), every `stride`th row."""
+    t = pd.DatetimeIndex(times)[::stride]
+    hours = (t.view("int64") // 3_600_000_000_000).tolist()
+    vals = [None if v is None or v != v else round(float(v), 3)
+            for v in list(values)[::stride]]
+    return hours, vals
