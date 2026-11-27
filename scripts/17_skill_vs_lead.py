@@ -55,7 +55,8 @@ from guntersville.repository import build_repository      # noqa: E402
 #   node scripts/validate_palette.js "#2a78d6,#eb6834,#1baf7a" --mode light
 #   -> all six checks pass; worst adjacent CVD dE 9.2 (deutan), normal 27.6
 BLUE, ORANGE, AQUA = "#2a78d6", "#eb6834", "#1baf7a"
-INK, INK_2, GRID = "#10202B", "#3E5461", "#DDE4E9"
+from guntersville import figure_style as fstyle
+INK, INK_2, GRID = fstyle.INK, fstyle.INK_2, fstyle.GRID
 OUT = ROOT / "docs" / "figures"
 
 
@@ -109,13 +110,11 @@ def main() -> int:
           f"(10 in-situ sensors, same window)")
 
     # ---- figure ----------------------------------------------------------- #
-    plt.rcParams.update({
-        "font.size": 9, "axes.labelsize": 9, "axes.titlesize": 10,
-        "xtick.labelsize": 8, "ytick.labelsize": 8, "legend.fontsize": 8,
-        "axes.spines.top": False, "axes.spines.right": False,
-        "axes.edgecolor": INK_2, "axes.labelcolor": INK, "text.color": INK,
-        "xtick.color": INK_2, "ytick.color": INK_2, "figure.dpi": 200,
-    })
+    # This style used to live here, inline, and nowhere else -- so the one
+    # figure this script makes was styled and the other two producers were
+    # not. It now comes from guntersville.figure_style, which also sets the
+    # PDF and SVG font types a journal requires.
+    fstyle.apply()
     fig, ax = plt.subplots(figsize=(6.4, 3.8))
 
     ax.axhline(0.0, color=INK_2, lw=0.9, zorder=2)
