@@ -18,6 +18,25 @@ remain wired to the reservoir example.
 That boundary is honest rather than convenient: the core loop is the part
 that has to be general for the framework's claim to mean anything, so it is
 the part that is general first. The rest is work, not doubt.
+
+One omission deserves naming, because it changes results rather than merely
+limiting scope: THIS RUNNER IGNORES `transformations`. Every manifest
+declares `moving_average_hours`, and every candidate here is fitted on raw
+contemporaneous columns instead. Script 11 applies them for the reservoir;
+nothing applies them here.
+
+That is not a small difference. On the appliances example it is most of why
+no model beats a weekly-profile baseline: predicting a spiky, human-driven
+quantity from instantaneous sensor readings with no temporal context is
+close to hopeless, and the published work on that dataset uses lagged
+features to get anywhere.
+
+It is left undone deliberately rather than approximated. Moving averages are
+what SIZE THE EMBARGO in this framework -- a 336-hour window reaching across
+a split boundary is exactly the leak the embargo exists to prevent -- so
+adding them without the embargo would produce better-looking numbers by
+breaking the discipline the whole project is about. Better a runner that is
+visibly incomplete than one that is quietly wrong.
 """
 from __future__ import annotations
 

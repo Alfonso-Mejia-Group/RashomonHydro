@@ -26,12 +26,16 @@ from framework import registry as reg         # noqa: E402
 EXAMPLES = [
     ROOT / "framework" / "examples" / "guntersville.yaml",
     ROOT / "framework" / "examples" / "building" / "building.yaml",
+    ROOT / "framework" / "examples" / "appliances" / "appliances.yaml",
 ]
 
 #: Adapters that read files this repository may not carry. Their absence is
 #: reported, not treated as a failure: a user without the reservoir CSVs
 #: should still be able to verify the framework on the example that ships.
-OPTIONAL_DATA = {"guntersville-taildeck"}
+OPTIONAL_DATA = {
+    "guntersville-taildeck",   # the reservoir CSVs may not be distributable
+    "appliances-energy",       # fetched by its own fetch_data.py, not committed
+}
 
 
 def check(label: str, ok: bool, detail: str = "") -> bool:

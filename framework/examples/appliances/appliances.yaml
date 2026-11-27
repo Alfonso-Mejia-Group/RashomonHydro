@@ -1,0 +1,114 @@
+# UCI Appliances Energy Prediction -- the REAL second example.
+#
+# Run `python framework/examples/appliances/fetch_data.py` first. The data is
+# 11.4 MB, CC BY 4.0, and deliberately not committed.
+#
+# Where the other two examples sit relative to this one:
+#
+#   guntersville   real, messy, four years, the record the paper is about
+#   building       synthetic, known ground truth, runs in a minute
+#   appliances     real, public, someone else's data, someone else's decoys
+#
+# The third is the one a sceptical reader can reproduce without asking us for
+# anything, on data we did not choose the shape of.
+
+project:
+  name: appliances-energy
+  title: >-
+    Goal-directed model selection for appliance energy use in a low-energy
+    house
+  description: >-
+    Ten-minute appliance electricity use in a low-energy house near Mons,
+    Belgium, January to May 2016, with nine rooms of temperature and humidity
+    sensors and airport weather. Candanedo, Feldheim and Deramaix (2017),
+    UCI ML Repository, CC BY 4.0. Included because its authors added two
+    random columns on purpose, which gives the dependency-surface metric a
+    decoy nobody here invented.
+
+target:
+  column: Appliances
+  units: "Wh"
+  timezone: Europe/Brussels
+  valid_range: [0.0, 2000.0]     # metered draw; the observed max is 1080
+
+data:
+  adapter: framework.examples.appliances.sources:AppliancesSource
+  # No exclusions. The record has no gaps and no missing values at all, which
+  # is stated here because its ABSENCE is informative: this example does not
+  # exercise the framework's gap handling or embargo. Guntersville does.
+
+axes:
+  accuracy:
+    weight: 0.4
+    description: Closeness to truth over the held-out months.
+  sensor_burden:
+    weight: 0.35
+    description: >-
+      How many instruments must keep working, and how badly the model
+      degrades when one stops.
+  explainability:
+    weight: 0.25
+    description: >-
+      Whether a facilities manager can be told why the model expects what it
+      expects.
+
+# Third distinct set of axis names across three examples. If the axes were
+# hardcoded anywhere, one of these three manifests would fail to load.
+
+metrics:
+  - {name: level_skill, axis: accuracy, plugin: builtin:skill_vs_reference,
+     native_unit_interval: true, params: {statistic: mse}}
+  - {name: shape_skill, axis: accuracy, plugin: builtin:shape_skill,
+     native_unit_interval: true, params: {window_hours: 24}}
+  - {name: tail_skill, axis: accuracy, plugin: builtin:skill_vs_reference,
+     native_unit_interval: true,
+     params: {statistic: mse, subset: {quantile_above: 0.9}}}
+     # Appliance demand is spiky and the top decile is where the cost is.
+
+  - {name: dependency_surface, axis: sensor_burden,
+     plugin: builtin:distinct_sensors,
+     higher_is_better: false, native_unit_interval: false}
+  - {name: input_loss_robustness, axis: sensor_burden,
+     plugin: builtin:input_loss_robustness, native_unit_interval: true,
+     params: {marginalise_when_supported: true}}
+  - {name: drift_robustness, axis: sensor_burden,
+     plugin: builtin:drift_robustness, native_unit_interval: true}
+
+  - {name: feature_attribution, axis: explainability,
+     plugin: builtin:attribution_concentration, native_unit_interval: true}
+  - {name: structural_transparency, axis: explainability,
+     plugin: builtin:assigned, native_unit_interval: true}
+  - {name: reproducibility, axis: explainability,
+     plugin: builtin:assigned, native_unit_interval: true}
+
+models:
+  - builtin:linear_family
+  - builtin:kernel_family
+  - builtin:tree_family
+
+windows:
+  train_end:  "2016-03-15"
+  select_end: "2016-04-20"
+  test_end:   "2016-05-27"
+  test_end_reason: >-
+    The end of the record. The split is by calendar rather than by fraction
+    so the held-out window is a contiguous later period, not a sample drawn
+    from throughout -- a model that has seen next week is not being tested.
+
+transformations:
+  moving_average_hours: [1, 24]
+  alignment: [right]
+  interpolation_max_gap_hours: 1
+
+evaluation:
+  common_rows: true
+  embargo: auto
+  bootstrap:
+    draws: 2000
+    unit: auto
+    seed: 0
+  acceptance: 4900.0      # Wh^2 -- a 70 Wh RMSE against a 97.7 Wh mean
+
+reference:
+  plugin: framework.examples.appliances.metrics:weekday_hour_profile
+  gap_policy: interpolate
