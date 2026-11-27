@@ -87,6 +87,35 @@ def candidate_rows(ranked: pd.DataFrame, groups: dict[str, list[str]]) -> list[d
     return out
 
 
+
+def axis_coverage(man, taxonomy, ranked: pd.DataFrame) -> dict:
+    """Which declared metrics a use could actually measure, per axis.
+
+    An axis nothing can score does not fail the ranking: the scorer drops it
+    and renormalises the remaining weights. That is reasonable arithmetic and
+    a terrible silence -- the manifest says 25% and the ranking gives 0%,
+    then prints a confident overall number under a corner still labelled 25%.
+
+    Carried in the payload so the page can say it where the ranking is READ.
+    A warning in the console that produced a number reaches whoever ran the
+    job, which is rarely whoever has to act on it.
+    """
+    out = {}
+    for axis in man.axis_names:
+        declared = [m.name for m in man.metrics_for_axis(axis)]
+        measured = [n for n in declared
+                    if n in ranked.columns and ranked[n].notna().any()]
+        out[axis] = {
+            "declared": declared,
+            "measured": measured,
+            "missing": [n for n in declared if n not in measured],
+            "weight": float(man.default_weights.get(axis, 0.0)),
+            # The flag the page keys off: this axis contributes nothing here,
+            # whatever its corner says.
+            "inert": not measured,
+        }
+    return out
+
 def build_payload(man, ranked: pd.DataFrame, groups: dict[str, list[str]],
                   taxonomy, describe: dict | None = None,
                   extra_uses: dict | None = None) -> dict:
@@ -140,6 +169,7 @@ def build_payload(man, ranked: pd.DataFrame, groups: dict[str, list[str]],
             "simulation": {
                 "candidates": candidate_rows(ranked, groups),
                 "problems": {},
+                "coverage": axis_coverage(man, taxonomy, ranked),
             }
         },
     }
@@ -151,6 +181,7 @@ def build_payload(man, ranked: pd.DataFrame, groups: dict[str, list[str]],
         payload["uses"][use] = {
             "candidates": candidate_rows(frame, groups),
             "problems": {},
+            "coverage": axis_coverage(man, taxonomy, frame),
         }
 
     if describe:

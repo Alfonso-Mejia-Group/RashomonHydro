@@ -17,7 +17,8 @@
       B.AXES.forEach(ax => {
         const t = B.el("div", "track");
         const f = B.el("div", "fill");
-        f.style.width = (r.axisScores[ax] * 100).toFixed(1) + "%";
+        const av = r.axisScores[ax];
+        f.style.width = (av === null ? 0 : av * 100).toFixed(1) + "%";
         // By position: axis one is the accent, then rank2, then rank3.
         // Matching on the literal name gave every axis the third colour in
         // any project that calls them something else.

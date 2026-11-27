@@ -52,9 +52,13 @@
     const ranked = rows.filter(r => r.eligible);
     ranked.slice().reverse().forEach(r => {
       const cc = document.createElementNS(ns, "circle");
+      // A candidate with no score on a plotted axis has no position on it.
+      // Drawing it at an invented midpoint would put it among candidates
+      // that were actually measured there.
+      if (r.axisScores[xa] === null || r.axisScores[ya] === null) return;
       cc.setAttribute("cx", X(r.axisScores[xa]));
       cc.setAttribute("cy", Y(r.axisScores[ya]));
-      cc.setAttribute("r", 3.5 + 7 * r.axisScores[sa]);
+      cc.setAttribute("r", 3.5 + 7 * (r.axisScores[sa] === null ? 0 : r.axisScores[sa]));
       cc.setAttribute("fill", B.FAMILY_COLOUR[r.c.family] || "#7A8A93");
       cc.setAttribute("fill-opacity", ".62");
       cc.setAttribute("class", "dot");
@@ -69,7 +73,8 @@
       const star = document.createElementNS(ns, "circle");
       star.setAttribute("cx", X(best.axisScores[xa]));
       star.setAttribute("cy", Y(best.axisScores[ya]));
-      star.setAttribute("r", 4 + 7 * best.axisScores[sa] + 5);
+      star.setAttribute("r", 4 + 7 * (best.axisScores[sa] === null ? 0
+                                      : best.axisScores[sa]) + 5);
       star.setAttribute("fill", "none");
       star.setAttribute("stroke", "var(--pick)");
       star.setAttribute("stroke-width", "2");

@@ -27,6 +27,30 @@
         note.style.margin = "0";
         row.appendChild(note);
       }
+
+      // Where the weight is SET is where it has to be said. An axis nothing
+      // can measure in this use is dropped by the scorer and its weight
+      // shared out among the others, so the slider above still moves and
+      // changes nothing. Saying so only in the console reaches whoever ran
+      // the job, not whoever reads the ranking.
+      const cov = B.axisCoverage(ax);
+      if (cov && cov.inert) {
+        const warn = B.el("div", "axis-inert");
+        warn.appendChild(document.createTextNode(
+          "Not measurable on this view — " +
+          Math.round((cov.weight || 0) * 100) + "% redistributed to the " +
+          "other axes. This slider has no effect here."));
+        warn.title = "Declared but unmeasured: " + cov.missing.join(", ");
+        row.appendChild(warn);
+        lab.classList.add("is-inert");
+      } else if (cov && cov.missing && cov.missing.length) {
+        const warn = B.el("div", "axis-partial");
+        warn.appendChild(document.createTextNode(
+          "Scored on " + cov.measured.length + " of " +
+          cov.declared.length + " declared metrics here."));
+        warn.title = "Not measurable here: " + cov.missing.join(", ");
+        row.appendChild(warn);
+      }
       host.appendChild(row);
     });
   }

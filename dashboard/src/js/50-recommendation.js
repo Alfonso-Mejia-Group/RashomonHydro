@@ -26,9 +26,12 @@
       b.appendChild(B.el("div", "n", B.esc(ax) + " <em>" + Math.round(aw[ax] * 100) + "%</em>"));
       const tr = B.el("div", "track");
       const fl = B.el("div", "fill");
-      fl.style.width = (r.axisScores[ax] * 100).toFixed(1) + "%";
+      const v = r.axisScores[ax];
+      fl.style.width = (v === null ? 0 : v * 100).toFixed(1) + "%";
       tr.appendChild(fl); b.appendChild(tr);
-      b.appendChild(B.el("div", "v", r.axisScores[ax].toFixed(2)));
+      // An em dash, not a figure. Printing 0.50 for something nobody
+      // measured is the whole failure this change exists to remove.
+      b.appendChild(B.el("div", "v", v === null ? "—" : v.toFixed(2)));
       bars.appendChild(b);
     });
     top.appendChild(bars);
