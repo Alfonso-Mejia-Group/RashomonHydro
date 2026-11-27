@@ -332,3 +332,51 @@ def score_candidate(model, model_factory, train, test, cols, target,
         "is_probabilistic": hasattr(model, "predict_sd"),
         "inputs_available": True,
     }
+
+
+def persistence_baseline(train: pd.DataFrame, target: str,
+                         date_col: str = "date"):
+    """Reference forecast: the last value observed before the row.
+
+    The honest floor for a forecast, and usually a far harder one to beat
+    than a climatology. On the reservoir archive the gage reading at issue
+    time correlates 0.998 with the verifying observation at 24 hours and
+    still 0.901 at 384; holding it flat for sixteen days beats the
+    climatological spread by 56%. Scoring a forecast against a seasonal mean
+    while persistence is available is not a skill score, it is a compliment.
+
+    Two frame shapes are handled, because a forecast archive and a plain
+    series are both legitimate inputs:
+
+      with `analysis_time`   the value observed at the ORIGIN is held flat
+                             across every lead, which is what persistence
+                             means for a forecast
+      without it             the last observed value strictly before each
+                             timestamp
+
+    Falls back to the training mean where no prior observation exists, which
+    degrades the reference rather than dropping the rows that depend on it.
+    """
+    hist = train[[date_col, target]].dropna().sort_values(date_col)
+    if hist.empty:
+        raise ValueError("no training rows with an observed target")
+    overall = float(hist[target].mean())
+    times = pd.DatetimeIndex(hist[date_col]).to_numpy()
+    values = hist[target].to_numpy(dtype="float64")
+
+    def reference(frame: pd.DataFrame) -> np.ndarray:
+        # The origin where the frame has one; otherwise the row's own time.
+        if "analysis_time" in frame.columns:
+            at = pd.DatetimeIndex(frame["analysis_time"]).to_numpy()
+        else:
+            at = pd.DatetimeIndex(frame[date_col]).to_numpy()
+        # Strictly before, so a row never reads its own observation.
+        pos = np.searchsorted(times, at, side="left") - 1
+        out = np.where(pos >= 0, values[np.clip(pos, 0, len(values) - 1)],
+                       np.nan)
+        return np.where(np.isfinite(out), out, overall)
+
+    return reference
+
+
+persistence_baseline.kind = "reference"

@@ -111,6 +111,44 @@ evaluation:
     seed: 0
   acceptance: 1.0       # degC^2 MSE -- stated, not inferred
 
+forecast:
+  # The second half of this project, and a genuinely different problem on the
+  # same record. A simulation fills gaps in a completed archive and may use
+  # every sensor; a forecast can only use what exists at issue time, which
+  # here means the GFS meteorology and the gage reading at the origin.
+  #
+  # Every value below is the one scripts/15_export_forecast_bench.py runs.
+  horizon_hours: 384            # = GFS_MAX_LEAD; 16 days
+  issue_interval_hours: 6       # GFS cycles 00/06/12/18Z
+  warmup_hours: 1536            # four horizons
+  train_window_hours: 1536      # rolling, not expanding
+  refit_every: 12               # every 12th origin, i.e. every 3 days
+
+  # Not evenly spaced, on purpose. Error does not decay evenly: the first day
+  # carries the operational decisions and deserves its own band, while the
+  # back half of sixteen days does not need eight.
+  lead_bands: [[0, 24], [24, 72], [72, 168], [168, 384]]
+
+  # By import path, not as builtins. These are coupled to this project's own
+  # configuration and live in its package; the core does not know what an
+  # anchor is, and should not.
+  architectures:
+    - guntersville.forecast:anchored_direct   # one model across all leads
+    - guntersville.forecast:recursive         # one-step model rolled forward
+
+  inputs:
+    # Forecast meteorology: air temperature, dew point, wind. Their FUTURE
+    # values are genuinely known at issue time because NCEP publishes them,
+    # which is what makes this an operational forecast rather than a study.
+    available_at_issue: [TA, TD, RW]
+    source: adapter
+
+  # Persistence, not the hour-of-year climatology the simulation half uses.
+  # The issue-time gage reading correlates 0.998 with truth at 24 hours and
+  # still 0.901 at 384, so climatology is a straw man here and skill against
+  # it would be flattery.
+  reference: builtin:persistence
+
 reference:
   plugin: builtin:hour_of_year_climatology
   gap_policy: interpolate
