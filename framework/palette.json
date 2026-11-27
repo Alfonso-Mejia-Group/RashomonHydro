@@ -1,0 +1,49 @@
+{
+ "STATUS": "REJECTED -- this palette was generated, measured and NOT adopted. It fails the normal-vision separation floor (dE 10.9 against 15) and contrast. Kept as the record behind the claim that eight is the practical ceiling for a CVD-safe categorical ramp. The palette actually in use is in dashboard/src/js/00-config.js.",
+ "generated_by": "framework/make_palette.py",
+ "space": "OKLCh",
+ "lightness_band": [
+  0.5,
+  0.78
+ ],
+ "chroma": 0.135,
+ "lightness": [
+  0.592,
+  0.644,
+  0.779,
+  0.5,
+  0.683,
+  0.78,
+  0.5,
+  0.78,
+  0.614,
+  0.5
+ ],
+ "cvd_model": "Machado2009",
+ "cvd_severity": 1.0,
+ "min_separation_dE": 9.52,
+ "colours": [
+  "#BE5773",
+  "#9B9005",
+  "#C1BD4B",
+  "#606B00",
+  "#47B173",
+  "#33D3B4",
+  "#3F5DAF",
+  "#A7ADFF",
+  "#7C77D2",
+  "#9A3C6B"
+ ],
+ "hues": [
+  4.7,
+  104.2,
+  107.0,
+  116.4,
+  154.7,
+  176.2,
+  266.4,
+  280.1,
+  284.1,
+  352.0
+ ]
+}
