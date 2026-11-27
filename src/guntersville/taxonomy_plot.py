@@ -36,6 +36,11 @@ def selection_figure(ranked, preferences, path=None, top=3, title=None):
     gated = ranked[~ranked.eligible]
     leaders = eligible.head(top)
 
+    # One style for every figure this project saves, including the PDF and
+    # SVG font types a journal requires. figsize stays here, per figure.
+    from . import figure_style as fstyle
+    fstyle.apply()
+
     fig = plt.figure(figsize=(15, 9))
     gs = fig.add_gridspec(2, 2, width_ratios=[1.05, 1.25], height_ratios=[1, 1],
                           hspace=0.34, wspace=0.26)

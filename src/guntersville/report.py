@@ -41,6 +41,11 @@ def tradeoff_figure(recommendation, path: Path = None, title: str = None):
     rs = recommendation.rashomon
     d["rmse"] = np.sqrt(d.loss)
 
+    # One style for every figure this project saves, including the PDF and
+    # SVG font types a journal requires. figsize stays here, per figure.
+    from . import figure_style as fstyle
+    fstyle.apply()
+
     fig, axes = plt.subplots(2, 2, figsize=(13.5, 9.5))
     fig.suptitle(title or "Model trade-offs across the Rashomon set",
                  fontsize=14, fontweight="bold")
