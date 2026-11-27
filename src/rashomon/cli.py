@@ -111,7 +111,7 @@ def _custom_metrics(man):
 # --------------------------------------------------------------------------- #
 
 def run_forecast(man, src, frame, date_col, ref_factory, quiet=False,
-                 families=None):
+                 families=None, customs=()):
     """Rolling-origin backtest for every (architecture x learner) pair.
 
     Returns rows in the same shape the simulation half produces, so the same
@@ -235,6 +235,26 @@ def run_forecast(man, src, frame, date_col, ref_factory, quiet=False,
             if not row:
                 continue
 
+            # The manifest's OWN prediction metrics, computed on the
+            # forecast's rows. Without this a project's custom accuracy
+            # measure -- the whole reason it wrote one -- exists on the
+            # simulation half and silently not on the forecast half, and the
+            # axis it loads is scored on fewer metrics than it declares.
+            for spec_m, d in customs:
+                if d["kind"] != "prediction":
+                    continue
+                fn = d["callable"]
+                params = dict(spec_m.params or {})
+                if "timestamps" in fn.__code__.co_varnames:
+                    params["timestamps"] = res["valid_time"].to_numpy()
+                try:
+                    row[spec_m.name] = fn(
+                        res["predicted"].to_numpy(dtype="float64"),
+                        res["observed"].to_numpy(dtype="float64"),
+                        np.asarray(ref, dtype="float64"), **params)
+                except Exception:                        # noqa: BLE001
+                    row[spec_m.name] = float("nan")
+
             # The axes the backtest cannot measure, taken from what the
             # candidate IS rather than from what it scored. n_models is the
             # operational-complexity number: how many fitted objects an
@@ -264,7 +284,44 @@ def run_forecast(man, src, frame, date_col, ref_factory, quiet=False,
                       f"rmse {row.get('rmse', float('nan')):.3f}  "
                       f"skill {row.get('level_skill', float('nan')):.3f}",
                       flush=True)
+
+    _report_axis_coverage(man, rows)
     return rows
+
+
+def _report_axis_coverage(man, rows) -> None:
+    """Say which declared metrics the forecast half could not measure.
+
+    An axis with no measurable metric does not fail -- the ranking drops it
+    and renormalises the remaining weights, which is reasonable arithmetic
+    and a terrible silence. The manifest says 25% auditability; a forecast
+    ranking that cannot score auditability gives it 0% and still prints a
+    confident overall number.
+
+    So the gap is named, with the weight that moved. Nobody can act on a
+    silently reweighted ranking, and nobody can even notice one.
+    """
+    if not rows:
+        return
+    present = set()
+    for r in rows:
+        present |= {k for k, v in r.items() if v == v and v is not None}
+    for axis in man.axis_names:
+        declared = [m.name for m in man.metrics_for_axis(axis)]
+        missing = [n for n in declared if n not in present]
+        if not missing:
+            continue
+        weight = man.default_weights.get(axis, 0.0)
+        if len(missing) == len(declared):
+            print(f"  NOTE  '{axis}' has no measurable metric on the forecast "
+                  f"half ({', '.join(missing)}).")
+            print(f"        Its {weight:.0%} weight is redistributed across "
+                  f"the other axes, so this ranking is NOT the weighting the "
+                  f"manifest declares.")
+        else:
+            print(f"  NOTE  '{axis}' is scored on "
+                  f"{len(declared) - len(missing)} of {len(declared)} "
+                  f"declared metrics here; missing {', '.join(missing)}")
 
 def run(manifest_path: str, top: int = 8, quiet: bool = False,
         families: list | None = None,
@@ -473,7 +530,8 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
     if man.forecast is not None:
         print("\n== forecast ==")
         forecast_rows = run_forecast(man, src, frame, date_col, ref_factory,
-                                     quiet=quiet, families=families)
+                                     quiet=quiet, families=families,
+                                     customs=customs)
 
     # -- rank --------------------------------------------------------------- #
     df = pd.DataFrame(rows)
