@@ -6,6 +6,7 @@ import json
 import logging
 import multiprocessing as mp
 import os
+import tempfile
 import shutil
 import sys
 import time
@@ -95,22 +96,27 @@ LON = float(os.getenv("GFS_LON", "-87.1184"))
 MODEL = os.getenv("GFS_MODEL", "gfs")
 VALID_MODELS = ("gfs", "gdas")
 
-# Output locations. Default to the historical hard-coded paths so existing
-# behaviour is unchanged, but allow overrides via env vars / CLI so the script
-# is portable and can keep bulk output off the C: drive.
-BASE_DIR = os.getenv(
-    "GFS_BASE_DIR",
-    r"~/Documents/Projects/GFS Extraction for BFN/parquet_store",
-)
-PLOTS_DIR = os.getenv(
-    "GFS_PLOTS_DIR",
-    r"~/Documents/Projects/GFS Extraction for BFN/plots",
-)
+# Output locations, relative to the repository by default.
+#
+# These used to default to an absolute path on the author's machine. That is
+# a bad default twice over: it works for exactly one person, and committing it
+# publishes that person's username and directory layout to everyone who clones
+# the repository. Neither is worth the convenience of not typing a flag.
+#
+# Env vars still override, which is how bulk output gets kept off the system
+# drive on a machine where that matters.
+# parents[1] because this lives in scripts/. It sat at the repository
+# root until it was filed with the other drivers.
+_REPO = Path(__file__).resolve().parents[1]
+BASE_DIR = os.getenv("GFS_BASE_DIR", str(_REPO / "data" / "gfs" / "parquet_store"))
+PLOTS_DIR = os.getenv("GFS_PLOTS_DIR", str(_REPO / "data" / "gfs" / "plots"))
 
-# Herbie downloads/subsets GRIB into this cache. Keep it off C: by default via
-# WEATHER_TEMP_DATA (the same env var the weatherpipe package uses), so large
-# forecast pulls cannot fill the system drive.
-TEMP_DATA_DIR = os.getenv("WEATHER_TEMP_DATA", r"C:/Data")
+# Herbie downloads and subsets GRIB into this cache. It can run to many GB, so
+# it defaults outside the repository rather than inside it -- a cache in a
+# working tree is a cache that eventually gets committed by accident.
+TEMP_DATA_DIR = os.getenv(
+    "WEATHER_TEMP_DATA",
+    str(Path(tempfile.gettempdir()) / "gfs_weather_cache"))
 HERBIE_CACHE_DIR = str(Path(TEMP_DATA_DIR) / "herbie_cache" / MODEL)
 
 # GFS lead structure in pgrb2.0p25: state fields are hourly out to f120, then
