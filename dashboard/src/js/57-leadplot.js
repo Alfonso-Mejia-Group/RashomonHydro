@@ -59,9 +59,15 @@
     host.textContent = ""; legend.textContent = "";
 
     if (!B.FCSERIES) {
+      // Was: "run scripts/15_export_forecast_bench.py". That script belongs
+      // to one project, and a bench built from somebody else's manifest was
+      // being told to run it -- an instruction that cannot work, pointing at
+      // a file they do not have. Say what is absent and let the project say
+      // how it is produced.
       host.appendChild(B.el("p", "note",
-        "No forecast traces in this build. Run "
-        + "<code>python scripts/15_export_forecast_bench.py</code>, then rebuild."));
+        "This bench carries no forecast trajectories, so there is nothing "
+        + "to draw here. The forecast SCORES above are complete; only the "
+        + "per-origin traces are missing."));
       return;
     }
     if (!ranked.length) {
