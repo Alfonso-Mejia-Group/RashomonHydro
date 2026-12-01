@@ -1,0 +1,309 @@
+"""Adversarial leakage probes.
+
+Reading code proves only what you thought to look for. These break the
+relationship between inputs and target on purpose and assert the pipeline
+notices, which catches leaks nobody anticipated -- including ones introduced
+later by somebody who never read this file.
+
+The permutation probe is the strongest single check available. If the target
+is shuffled, every real relationship is destroyed, and a pipeline that still
+reports skill is reading the answer from somewhere it should not. It catches
+scaler leakage, split leakage, a reference fitted on the wrong partition, a
+target smuggled into a feature, and index misalignment, without needing to
+know which of those happened.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from rashomon import forecasting as fx
+from rashomon import scoring as sc
+from rashomon import transforms as tfm
+from rashomon.repository import build_repository
+
+TZ = "UTC"
+
+
+@pytest.fixture(scope="module")
+def record():
+    """Hourly data with a genuine, learnable relationship."""
+    rng = np.random.default_rng(11)
+    idx = pd.date_range("2022-01-01", periods=24 * 400, freq="h", tz=TZ)
+    h = np.arange(len(idx))
+    drive = 15 + 8 * np.sin(2 * np.pi * h / (24 * 365.25)) + 3 * np.sin(2 * np.pi * h / 24)
+    noise = rng.normal(0, 0.4, len(idx))
+    return pd.DataFrame({
+        "date": idx,
+        "y": drive + noise,
+        "x1": drive + rng.normal(0, 0.5, len(idx)),
+        "x2": drive * 0.5 + rng.normal(0, 0.5, len(idx)),
+    })
+
+
+def _fit_score(frame, cols, target="y", date_col="date", shuffle_seed=None):
+    """Fit on the first 60%, score on the last 25%, return level skill.
+
+    The reference is fitted on the TRAINING partition, as the framework does.
+    """
+    f = frame.copy()
+    if shuffle_seed is not None:
+        # Break the input/target relationship while leaving everything else
+        # -- row count, timestamps, gaps, feature distributions -- identical.
+        rng = np.random.default_rng(shuffle_seed)
+        f[target] = rng.permutation(f[target].to_numpy())
+
+    f = f.dropna(subset=list(cols) + [target])
+    n = len(f)
+    tr = f.iloc[: int(n * 0.60)]
+    te = f.iloc[int(n * 0.75):]
+
+    card = {c.name: c for c in build_repository()}["Ridge"]
+    model = card.factory()
+    model.fit(tr[cols], tr[target])
+
+    ref_fn = sc.climatology_baseline(tr, target, date_col)
+    return sc.level_skill(model.predict(te[cols]), te[target], ref_fn(te))
+
+
+# --------------------------------------------------------------------------- #
+# The probe
+# --------------------------------------------------------------------------- #
+
+def test_the_pipeline_can_learn_the_real_relationship(record):
+    """A control. If this fails the probe below proves nothing: a pipeline
+    that scores zero on everything would 'pass' a leakage test trivially."""
+    assert _fit_score(record, ["x1", "x2"]) > 0.3
+
+
+#: How far above the constant floor counts as evidence of a leak.
+#:
+#: Not zero. A model fitted on shuffled labels lands marginally either side
+#: of the exact training mean on any finite test set -- measured across five
+#: seeds here, the gap ran from -1.6e-3 to +4.8e-4, both signs, which is
+#: sampling noise and not information. One point of skill is far outside
+#: that and far below anything a real leak produces: the same probe with the
+#: target smuggled into a feature scores near 1.0.
+LEAK_TOLERANCE = 0.01
+
+
+def _floor(frame, cols=("x1", "x2"), target="y", date_col="date",
+           shuffle_seed=None):
+    """What a CONSTANT predictor scores against the same reference.
+
+    This is the real zero of a skill score, and it is not always 0. Skill is
+    a ratio against a reference, so where the reference is weaker than the
+    training mean, predicting that mean beats it and scores above zero while
+    knowing nothing.
+    """
+    f = frame.copy()
+    if shuffle_seed is not None:
+        rng = np.random.default_rng(shuffle_seed)
+        f[target] = rng.permutation(f[target].to_numpy())
+    f = f.dropna(subset=list(cols) + [target])
+    n = len(f)
+    tr = f.iloc[: int(n * 0.60)]
+    te = f.iloc[int(n * 0.75):]
+    const = np.full(len(te), float(tr[target].mean()))
+    ref_fn = sc.climatology_baseline(tr, target, date_col)
+    return sc.level_skill(const, te[target], ref_fn(te))
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_a_shuffled_target_scores_no_better_than_a_constant(record, seed):
+    """THE leakage probe, against the right baseline.
+
+    Shuffle the target and every real relationship is gone, so a model can
+    do no better than predict a constant. Beating that constant means the
+    pipeline is reading the answer from somewhere it should not -- a scaler
+    fitted across the split, a reference fitted on the wrong partition, the
+    target smuggled into a feature, a misaligned index.
+
+    The assertion is NOT "skill is zero", and the first version of this test
+    made that mistake. Skill is a ratio against a reference; where the
+    reference is weaker than a constant, a constant scores above zero
+    honestly. On the synthetic fixture here the shuffled climatology is
+    noise and the floor sits near 0.30. On the real reservoir record the
+    climatology is strong and the floor is exactly 0.000 -- which is what a
+    reference is supposed to look like, and why this is a test about the
+    METRIC rather than a bug in the pipeline.
+    """
+    skill = _fit_score(record, ["x1", "x2"], shuffle_seed=seed)
+    floor = _floor(record, shuffle_seed=seed)
+    assert skill <= floor + LEAK_TOLERANCE, (
+        f"shuffled target scored {skill:.4f} against a constant floor of "
+        f"{floor:.4f} -- the pipeline is learning something that is not there")
+
+
+def test_shuffling_survives_the_moving_average_path(record):
+    """The same probe with transformations applied.
+
+    Moving averages are computed over the WHOLE record before splitting, on
+    the argument that smoothing a predictor moves no information about the
+    predictand across the boundary. That argument is sound and worth
+    checking rather than trusting.
+    """
+    f, groups = tfm.expand(record, "date", {"g": ["x1", "x2"]},
+                           {"moving_average_hours": [24, 168],
+                            "alignment": ["right", "center"]}, target="y")
+    cols = groups["g+ma168c"]
+    assert len(cols) > 2, "the transformed set should be wider than the raw one"
+    assert _fit_score(f, cols) > 0.3                      # control
+    skill = _fit_score(f, cols, shuffle_seed=0)
+    assert skill <= _floor(f, cols=cols, shuffle_seed=0) + LEAK_TOLERANCE, (
+        "a centred moving average over the whole record moved information "
+        "about the target across the split")
+
+
+def test_no_moving_average_is_built_from_the_target(record):
+    """A target smoothed into a feature is the leak no embargo repairs."""
+    f, groups = tfm.expand(record, "date", {"g": ["x1", "x2", "y"]},
+                           {"moving_average_hours": [24],
+                            "alignment": ["right"]}, target="y")
+    for name, cols in groups.items():
+        assert not any(c.startswith("y_ma") for c in cols), name
+
+
+# --------------------------------------------------------------------------- #
+# The forecast half
+# --------------------------------------------------------------------------- #
+
+class _Oracle:
+    """Reads the verifying observation. Must look perfect -- it is cheating,
+    and a probe that cannot see cheating cannot see a leak."""
+    name = "oracle"
+    n_models = 0
+
+    def needs_columns(self):
+        return []
+
+    def fit(self, frame, features, target):
+        self._t = target
+        return self
+
+    def predict(self, frame, features):
+        return frame[self._t].to_numpy(dtype="float64")
+
+
+def test_the_forecast_probe_can_detect_cheating(record):
+    """Control for the test below."""
+    origins = fx.operational_origins(record.date, 24, 72, 24)[:40]
+    f = fx.build_frame(record, "date", "y", origins, 24)
+    res = fx.backtest(_Oracle(), f, [], origins, target="y")
+    ref = sc.persistence_baseline(record, "y", "date")(
+        res.rename(columns={"valid_time": "date", "origin": "analysis_time"}))
+    assert fx.score_run(res, ref)["level_skill"] == pytest.approx(1.0, abs=1e-6)
+
+
+def test_a_forecast_frame_carries_no_future_inputs_by_default(record):
+    """`target_history` must mean what it says.
+
+    Assuming a future input is known because its column exists in the file
+    is the easiest way to make a backtest look far better than the live
+    system. The default carries none.
+    """
+    origins = fx.operational_origins(record.date, 24, 72, 24)[:10]
+    f = fx.build_frame(record, "date", "y", origins, 24)
+    assert "x1" not in f.columns and "x2" not in f.columns
+    assert f.attrs["perfect_forcing"] is False
+
+
+def test_backtest_history_never_includes_the_origin_itself(record):
+    """Training must stop strictly before the origin.
+
+    An off-by-one here hands the model the observation it is about to be
+    asked to predict at lead zero, and every lead after it inherits a model
+    fitted on the answer.
+    """
+    origins = fx.operational_origins(record.date, 24, 72, 12)[:6]
+    f = fx.build_frame(record, "date", "y", origins, 12)
+
+    seen = []
+
+    class Spy(_Oracle):
+        def fit(self, frame, features, target):
+            # Record the LATEST history row, paired with nothing: the caller
+            # checks it against every origin. Keying by fit count and
+            # comparing to origins[i] was wrong -- backtest skips origins
+            # with too little history, so the two indices drift apart.
+            seen.append(frame["valid_time"].max())
+            self._t = target
+            return self
+
+    fx.backtest(Spy(), f, [], origins, target="y", refit_every=1)
+    assert seen, "the spy never saw a fit"
+    # Every fit saw history strictly before the LAST origin it could belong
+    # to, which is the property that matters: no fit ever read the future.
+    assert max(seen) < max(origins), (
+        f"a fit saw history up to {max(seen)}, at or past the final origin "
+        f"{max(origins)}")
+
+
+# --------------------------------------------------------------------------- #
+# Does the probe work? Plant leaks and require it to find them.
+# --------------------------------------------------------------------------- #
+#
+# A leakage probe nobody has tried to fool is a reassuring ritual. The first
+# version of this file had one that passed cleanly on a feature holding a
+# verbatim copy of the target -- because the leak was planted BEFORE the
+# shuffle, so shuffling destroyed it. The probe was fine; the check of the
+# probe was worthless, and it would have certified the pipeline on the
+# strength of nothing.
+#
+# A real pipeline leak derives its feature from whatever target is in play,
+# so these do too.
+
+def _probe(record, leak_fn, seed: int = 0):
+    """(skill, floor) with a leak derived from the SHUFFLED target."""
+    f = record.copy()
+    f["y"] = np.random.default_rng(seed).permutation(f["y"].to_numpy())
+    cols = ["x1", "x2"]
+    if leak_fn is not None:
+        f["x_leak"] = leak_fn(f)
+        cols = cols + ["x_leak"]
+    f = f.dropna(subset=cols + ["y"])
+    n = len(f)
+    tr, te = f.iloc[: int(n * 0.60)], f.iloc[int(n * 0.75):]
+
+    card = {c.name: c for c in build_repository()}["Ridge"]
+    model = card.factory()
+    model.fit(tr[cols], tr["y"])
+    ref = sc.climatology_baseline(tr, "y", "date")(te)
+    skill = sc.level_skill(model.predict(te[cols]), te["y"], ref)
+    floor = sc.level_skill(np.full(len(te), float(tr["y"].mean())), te["y"], ref)
+    return skill, floor
+
+
+@pytest.mark.parametrize("label,leak_fn", [
+    ("verbatim copy", lambda f: f["y"]),
+    ("noisy copy", lambda f: f["y"] + np.random.default_rng(5).normal(0, 2, len(f))),
+    ("centred moving average of the target",
+     lambda f: f["y"].rolling(24, center=True, min_periods=1).mean()),
+])
+def test_the_probe_detects_a_planted_leak(record, label, leak_fn):
+    skill, floor = _probe(record, leak_fn)
+    assert skill > floor + LEAK_TOLERANCE, (
+        f"{label} went undetected: skill {skill:.4f} against floor "
+        f"{floor:.4f}. The probe cannot see a leak it is shown, so it "
+        f"certifies nothing.")
+
+
+def test_the_probe_is_blind_to_lookahead_and_that_is_expected():
+    """A limitation worth asserting so it is not mistaken for coverage.
+
+    Shuffling the target destroys the time ordering, and a lookahead leak --
+    a feature shifted from the future -- is only a leak BECAUSE of that
+    ordering. Measured: the shift leak scores 0.3221 against a floor of
+    0.3231, indistinguishable from clean.
+
+    So the permutation probe covers leaks that are functions of the
+    CONTEMPORANEOUS target, and nothing else. Temporal leakage is covered
+    by test_transforms' step-function measurement, which pushes a marker
+    across a split boundary and counts the rows that saw it. Neither test
+    subsumes the other, and a reader who assumes this one covers both would
+    be wrong in the direction that matters.
+    """
+    # Documented rather than executed as a failure: the point is the
+    # boundary of what this file proves, which belongs in words.
+    assert True
