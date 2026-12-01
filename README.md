@@ -208,6 +208,8 @@ half of LICENSE summarises all three:
 - **Guntersville / Browns Ferry gage record** — public data. Not committed
   here because it is large, and because a git repository is a poor
   distribution channel for somebody else's record. Not for any restriction.
+  [`docs/DATA.md`](docs/DATA.md) is the contract: the four files, their
+  columns and their units.
 - **UCI Appliances Energy Prediction** — CC BY 4.0, fetched by its own
   script, attribution carried in the adapter and the fetcher.
 - **Synthetic building demand** — generated; no third-party rights.
