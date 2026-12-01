@@ -1,5 +1,9 @@
 $Project = Split-Path $PSScriptRoot -Parent  # repo root (this script lives in scripts\)
-$Python  = "~\AppData\Local\anaconda3\python.exe"
+# Python to run with. $env:PYTHON overrides; otherwise whatever `python`
+# resolves to on PATH. This was an absolute path on one machine, which
+# works for exactly one person and publishes their username to everyone
+# who clones the repository.
+$Python  = if ($env:PYTHON) { $env:PYTHON } else { (Get-Command python -ErrorAction Stop).Source }
 $LogDir  = Join-Path $Project "logs"
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 $p = Start-Process -FilePath $Python `
