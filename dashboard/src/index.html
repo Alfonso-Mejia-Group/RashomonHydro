@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Model Selection Bench</title>
+<!-- Fonts are embedded in the stylesheet, not fetched. This page is meant to
+     be opened from disk, offline, years from now; a webfont link made that a
+     lie and reflowed the layout when it failed. See the top of src/css/bench.css. -->
+
+<!-- build:css -->
+<link rel="stylesheet" href="css/bench.css">
+<!-- /build:css -->
+</head>
+<body>
+
+<div class="wrap">
+  <header class="masthead">
+    <div class="eyebrow" id="project-eyebrow"></div>
+    <h1>Model Selection Bench</h1>
+    <p class="standfirst">
+      State what the model is for and what matters operationally. Every candidate
+      pipeline — transformation, input set, model family, hyperparameters — has already
+      been fitted and scored on a held-out year. Weighting only changes which one wins.
+    </p>
+    <div class="provenance" id="provenance"></div>
+  </header>
+
+  <div class="bench">
+    <!-- ───────────── controls ───────────── -->
+    <div class="rail">
+      <div class="panel">
+        <div class="step">
+          <div class="step-head"><span class="step-n">1</span><span class="step-title">What is the model for?</span></div>
+          <p class="step-note">Simulation fills gaps in a completed record and may use every sensor. A forecast can only use inputs that exist at issue time.</p>
+          <div class="seg" id="use-seg" role="group" aria-label="Model use">
+            <button type="button" id="use-simulation" data-use="simulation" aria-pressed="true">Simulation</button>
+            <button type="button" id="use-forecast" data-use="forecast" aria-pressed="false">Forecast</button>
+          </div>
+        </div>
+
+        <div class="step">
+          <div class="step-head"><span class="step-n">2</span><span class="step-title">Deterministic or probabilistic?</span></div>
+          <p class="step-note">Probabilistic keeps only models that emit a predictive distribution, and brings CRPS into the accuracy score.</p>
+          <div class="seg" id="out-seg" role="group" aria-label="Output type">
+            <button type="button" id="out-deterministic" data-out="deterministic" aria-pressed="true">Deterministic</button>
+            <button type="button" id="out-probabilistic" data-out="probabilistic" aria-pressed="false">Probabilistic</button>
+          </div>
+        </div>
+
+        <div class="step">
+          <div class="step-head"><span class="step-n">3</span><span class="step-title">What matters most?</span></div>
+          <p class="step-note">Relative importance. There are no hard limits, so nothing can be specified into infeasibility.</p>
+          <div id="axis-weights"></div>
+
+          <details class="metrics" id="metric-details">
+            <summary>Weight individual metrics</summary>
+            <div id="metric-weights"></div>
+          </details>
+
+          <button type="button" class="btn-reset" id="reset">Reset to equal</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ───────────── results ───────────── -->
+    <div class="results">
+      <section>
+        <div class="sec-head">
+          <h2>Recommended pipeline</h2>
+          <span class="meta" id="pool-meta"></span>
+        </div>
+        <div id="recommendation"></div>
+      </section>
+
+      <section id="runners-sec">
+        <div class="sec-head"><h2>Close alternatives</h2></div>
+        <div class="runners" id="runners"></div>
+      </section>
+
+      <section>
+        <div class="sec-head">
+          <h2>Trade-off surface</h2>
+          <div class="seg seg-sm" id="chart-seg" role="group" aria-label="Chart view">
+            <button type="button" id="chart-ternary" data-chart="ternary" aria-pressed="true">All three</button>
+            <button type="button" id="chart-scatter" data-chart="scatter" aria-pressed="false">Weighted pair</button>
+          </div>
+        </div>
+        <span class="meta" id="chart-meta"></span>
+        <div class="panel chartwrap">
+          <div id="chart"></div>
+          <div class="legend" id="chart-legend"></div>
+        </div>
+      </section>
+
+      <section id="series-sec">
+        <div class="sec-head">
+          <h2>Predicted vs observed</h2>
+          <div class="seg seg-sm" id="window-seg" role="group" aria-label="Window">
+            <button type="button" data-window="holdout" aria-pressed="true">Held out</button>
+            <button type="button" data-window="select" aria-pressed="false">Selection</button>
+          </div>
+        </div>
+        <span class="meta" id="series-meta"></span>
+        <div class="panel chartwrap">
+          <div id="series"></div>
+          <div class="legend chips" id="series-legend"></div>
+        </div>
+      </section>
+
+      <section>
+        <div class="sec-head">
+          <h2>Was a simple model enough?</h2>
+          <span class="meta">flexibility-ceiling probe for the winning input set</span>
+        </div>
+        <div class="panel problem" id="problem"></div>
+      </section>
+
+      <section>
+        <div class="sec-head">
+          <h2>All candidates</h2>
+          <span class="meta">scored 0–1 within this pool; 1 is best</span>
+        </div>
+        <div class="panel tablewrap"><table id="table"></table></div>
+      </section>
+    </div>
+  </div>
+
+  <footer id="footer"></footer>
+</div>
+
+<!-- build:js -->
+  <script src="js/00-config.js"></script>
+  <script src="js/10-util.js"></script>
+  <script src="js/20-ranking.js"></script>
+  <script src="js/30-controls.js"></script>
+  <script src="js/40-render.js"></script>
+  <script src="js/50-recommendation.js"></script>
+  <script src="js/51-runners.js"></script>
+  <script src="js/52-chart.js"></script>
+  <script src="js/53-problem.js"></script>
+  <script src="js/54-table.js"></script>
+  <script src="js/90-main.js"></script>
+<!-- /build:js -->
+
+<!-- build:boot -->
+<script>
+  // Dev path: the data is fetched, so this page must be served over http.
+  // `python dashboard/build.py --serve` does that. Opening this file straight
+  // from disk fails on CORS -- use dist/index.html for that.
+  Promise.all([
+    fetch("../data/bench.json").then(function (r) {
+      if (!r.ok) { throw new Error("bench.json: " + r.status + " " + r.statusText); }
+      return r.json();
+    }),
+    // Optional: the page works without traces, it just has no timeseries panel.
+    fetch("../data/series.json").then(function (r) { return r.ok ? r.json() : null; })
+                               .catch(function () { return null; }),
+    fetch("../data/forecast_series.json").then(function (r) { return r.ok ? r.json() : null; })
+                                        .catch(function () { return null; })
+  ])
+    .then(function (all) { window.Bench.boot(all[0], all[1], all[2]); })
+    .catch(function (e) {
+      document.getElementById("recommendation").innerHTML =
+        "<p style='color:var(--crit)'>Could not load ../data/bench.json &mdash; " + e.message +
+        ". Serve this page over http: python dashboard/build.py --serve</p>";
+    });
+</script>
+<!-- /build:boot -->
+
+</body>
+</html>

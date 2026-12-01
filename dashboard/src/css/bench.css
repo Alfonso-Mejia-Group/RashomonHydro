@@ -1,0 +1,559 @@
+/* ==========================================================================
+   Fonts -- embedded, not fetched.
+   ==========================================================================
+
+   IBM Plex Sans and IBM Plex Mono, (c) 2019 IBM Corp, under the SIL Open
+   Font License 1.1. Full licence in src/fonts/LICENSE.txt, which the OFL
+   requires travel with the files.
+
+   These used to load from fonts.googleapis.com, and that quietly broke the
+   one property this artifact is supposed to have. The dashboard is a single
+   HTML file meant to be opened from disk -- handed to a reviewer, attached
+   to a submission, read in five years. Opened without a network it fell back
+   to system-ui, and not only in appearance: Plex measures 186.1px where the
+   fallback measures 173.5px on the same string, so the LAYOUT reflowed. A
+   reader offline saw a different page and had no way to know it.
+
+   It also meant the file phoned out to a third party on open, which is a
+   poor property for a paper supplement and is blocked outright on some
+   institutional networks.
+
+   Latin subset only, 144 KB over seven faces. Four glyphs in this dashboard
+   fall outside it -- U+2500 box drawing, U+2192 arrow, U+25CB, U+25B8 -- and
+   they fall back to a system font. That is not a regression: Google's Plex
+   subsets do not carry them either, so they fell back before too. Embedding
+   reproduces exactly what was on screen, minus the network.
+
+   The url()s below are RELATIVE so the dev server at src/index.html resolves
+   them from disk. dashboard/build.py rewrites each one into a base64 data
+   URI when it builds dist/index.html, which is what makes that file
+   self-contained. Do not change these to absolute paths.
+   ========================================================================== */
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/sans-400.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("fonts/sans-500.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("fonts/sans-600.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("fonts/sans-700.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/mono-400.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("fonts/mono-500.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("fonts/mono-600.woff2") format("woff2");
+}
+
+:root {
+    --ground:        #EEF2F4;
+    --surface:       #FFFFFF;
+    --surface-sunk:  #E4EAEE;
+    --line:          #CBD5DB;
+    --line-soft:     #DDE4E9;
+    --ink:           #10202B;
+    --ink-2:         #3E5461;
+    --ink-3:         #6B818D;
+    --accent:        #0E7C86;
+    --accent-soft:   #D7EDEF;
+    --accent-ink:    #0A5A62;
+    --pick:          #C2410C;
+    --pick-soft:     #FBE4D7;
+    --good:          #15803D;
+    --warn:          #B45309;
+    --crit:          #B91C1C;
+    --rank2:         #1D4E89;
+    --rank3:         #6D5192;
+
+    --sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+    --r: 3px;
+    --shadow: 0 1px 2px rgba(16,32,43,.07), 0 6px 18px -10px rgba(16,32,43,.20);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ground:       #0B1419;
+      --surface:      #121E26;
+      --surface-sunk: #0A1217;
+      --line:         #27383F;
+      --line-soft:    #1D2C33;
+      --ink:          #E6EDF1;
+      --ink-2:        #A6BAC4;
+      --ink-3:        #748A96;
+      --accent:       #3FB8C2;
+      --accent-soft:  #0D343A;
+      --accent-ink:   #7FD6DD;
+      --pick:         #F97316;
+      --pick-soft:    #3A1D0B;
+      --good:         #4ADE80;
+      --warn:         #FBBF24;
+      --crit:         #F87171;
+      --rank2:        #6AA3E0;
+      --rank3:        #B39BD6;
+      --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px -12px rgba(0,0,0,.7);
+    }
+  }
+  :root[data-theme="dark"] {
+    --ground:       #0B1419;
+    --surface:      #121E26;
+    --surface-sunk: #0A1217;
+    --line:         #27383F;
+    --line-soft:    #1D2C33;
+    --ink:          #E6EDF1;
+    --ink-2:        #A6BAC4;
+    --ink-3:        #748A96;
+    --accent:       #3FB8C2;
+    --accent-soft:  #0D343A;
+    --accent-ink:   #7FD6DD;
+    --pick:         #F97316;
+    --pick-soft:    #3A1D0B;
+    --good:         #4ADE80;
+    --warn:         #FBBF24;
+    --crit:         #F87171;
+    --rank2:        #6AA3E0;
+    --rank3:        #B39BD6;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px -12px rgba(0,0,0,.7);
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--ground);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap { max-width: 1420px; margin: 0 auto; padding: 0 20px 64px; }
+
+  /* ---------- masthead ---------- */
+  header.masthead {
+    padding-block: 28px 20px;
+    border-bottom: 2px solid var(--ink);
+    margin-bottom: 22px;
+  }
+  .eyebrow {
+    font: 600 10.5px/1 var(--mono);
+    letter-spacing: .16em;
+    text-transform: uppercase;
+    color: var(--accent-ink);
+    margin-bottom: 9px;
+  }
+  h1 {
+    font: 700 clamp(26px, 3.6vw, 38px)/1.08 var(--sans);
+    letter-spacing: -.025em;
+    margin: 0 0 8px;
+    text-wrap: balance;
+  }
+  .standfirst {
+    margin: 0;
+    max-width: 68ch;
+    color: var(--ink-2);
+    font-size: 14.5px;
+  }
+  .provenance {
+    margin-top: 12px;
+    font: 400 11.5px/1.5 var(--mono);
+    color: var(--ink-3);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 18px;
+  }
+  .provenance b { color: var(--ink-2); font-weight: 500; }
+
+  /* ---------- layout ---------- */
+  .bench { display: grid; grid-template-columns: 318px minmax(0, 1fr); gap: 22px; align-items: start; }
+  @media (max-width: 1040px) { .bench { grid-template-columns: 1fr; } }
+
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--r);
+  }
+  /* A sticky element taller than the viewport pins its TOP and leaves
+     everything past the fold unreachable -- expanding the per-metric weights
+     made the last few sliders impossible to scroll to, because the page had
+     already bottomed out while the rail had not. Cap the rail at the viewport
+     and let it scroll on its own. */
+  .rail {
+    position: sticky;
+    top: calc(env(safe-area-inset-top, 0px) + 14px);
+    display: grid;
+    gap: 14px;
+    align-content: start;
+    max-height: calc(100vh - env(safe-area-inset-top, 0px) - 28px);
+    overflow-y: auto;
+    overscroll-behavior: contain;   /* don't hand the scroll back to the page mid-list */
+    scrollbar-width: thin;
+    padding-right: 4px;             /* room for the scrollbar, so it never overlaps a slider */
+  }
+  .rail::-webkit-scrollbar { width: 9px; }
+  .rail::-webkit-scrollbar-track { background: transparent; }
+  .rail::-webkit-scrollbar-thumb {
+    background: var(--line); border-radius: 5px;
+    border: 2px solid var(--ground);
+  }
+  .rail::-webkit-scrollbar-thumb:hover { background: var(--ink-3); }
+  @media (max-width: 1040px) {
+    /* Stacked layout: the rail is in the page flow, so the page scroll
+       already reaches everything and a nested scroller would fight it. */
+    .rail { position: static; max-height: none; overflow-y: visible; padding-right: 0; }
+  }
+
+  .step { padding: 15px 16px 17px; }
+  .step + .step { border-top: 1px solid var(--line-soft); }
+  .step-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 11px; }
+  .step-n {
+    font: 600 10px/1 var(--mono);
+    color: var(--surface);
+    background: var(--ink);
+    width: 17px; height: 17px;
+    border-radius: 50%;
+    display: grid; place-items: center;
+    flex: none;
+  }
+  .step-title { font-weight: 600; font-size: 12.5px; letter-spacing: .01em; }
+  .step-note { font-size: 11.5px; color: var(--ink-3); margin: -5px 0 11px 25px; line-height: 1.45; }
+
+  /* segmented control */
+  .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+  .seg button {
+    appearance: none; border: 0; cursor: pointer;
+    background: var(--surface); color: var(--ink-2);
+    font: 500 12px/1 var(--sans);
+    padding: 9px 6px;
+    transition: background .12s, color .12s;
+  }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button:hover { background: var(--surface-sunk); }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: #fff; font-weight: 600; }
+  :root[data-theme="dark"] .seg button[aria-pressed="true"],
+  :root:not([data-theme="light"]) .seg button[aria-pressed="true"] { color: #06181B; }
+  .seg button:focus-visible { outline: 2px solid var(--pick); outline-offset: -2px; }
+
+  /* sliders */
+  .wrow { display: grid; gap: 5px; margin-bottom: 13px; }
+  .wrow:last-child { margin-bottom: 0; }
+  .wlab { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .wname { font-size: 12.5px; font-weight: 500; }
+  .wpct { font: 600 12px/1 var(--mono); color: var(--accent-ink); font-variant-numeric: tabular-nums; }
+  input[type=range] {
+    appearance: none; -webkit-appearance: none;
+    width: 100%; height: 3px; margin: 5px 0;
+    background: var(--line); border-radius: 2px; cursor: pointer;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 15px; height: 15px; border-radius: 50%;
+    background: var(--accent); border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--accent);
+  }
+  input[type=range]::-moz-range-thumb {
+    width: 13px; height: 13px; border-radius: 50%;
+    background: var(--accent); border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--accent);
+  }
+  input[type=range]:focus-visible { outline: 2px solid var(--pick); outline-offset: 3px; }
+
+  details.metrics { margin-top: 12px; border-top: 1px dashed var(--line); padding-top: 11px; }
+  details.metrics summary {
+    cursor: pointer; font: 500 11.5px/1 var(--sans); color: var(--accent-ink);
+    list-style: none; display: flex; align-items: center; gap: 6px;
+  }
+  details.metrics summary::-webkit-details-marker { display: none; }
+  details.metrics summary::before { content: "▸"; font-size: 9px; transition: transform .15s; }
+  details.metrics[open] summary::before { transform: rotate(90deg); }
+  .mgroup { margin-top: 11px; }
+  .mgroup h4 {
+    font: 600 9.5px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase;
+    color: var(--ink-3); margin: 0 0 7px;
+  }
+  .mrow { display: grid; grid-template-columns: 1fr 42px; gap: 8px; align-items: center; margin-bottom: 6px; }
+  .mrow label { font-size: 11.5px; color: var(--ink-2); }
+  .mrow input[type=range] { margin: 0; }
+  .mval { font: 500 11px/1 var(--mono); color: var(--ink-3); text-align: right; font-variant-numeric: tabular-nums; }
+
+  .btn-reset {
+    appearance: none; background: none; border: 1px solid var(--line);
+    border-radius: var(--r); color: var(--ink-2);
+    font: 500 11.5px/1 var(--sans); padding: 7px 11px; cursor: pointer; margin-top: 13px;
+  }
+  .btn-reset:hover { background: var(--surface-sunk); }
+
+  /* ---------- results ---------- */
+  /* The implicit column of a grid is `auto`, which sizes to max-content --
+     so an unbreakable run like the 10-name raw-inputs row stretched this
+     track to 1596px and scrolled the whole page sideways. `min-width: 0`
+     does not help: it frees the grid ITEM to shrink, not the track.
+     minmax(0, 1fr) caps the track at the container. */
+  /* Text drawn over the point cloud. paint-order puts the stroke behind the
+     fill, so the stroke reads as a halo rather than an outline. */
+  .halo { paint-order: stroke; stroke: var(--surface); stroke-width: 3.5px;
+          stroke-linejoin: round; }
+
+  /* Toggleable trace chips. A disabled chip is shown, not hidden: a candidate
+     can be ranked in the top five without having an exported trace, and
+     dropping it silently would misrepresent the ranking. */
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    font: 400 11px/1 var(--mono); color: var(--ink-2);
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: var(--r); padding: 5px 9px; cursor: pointer;
+  }
+  .chip:hover:not(.disabled):not(.static) { border-color: var(--accent); color: var(--ink); }
+  .chip.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-ink); }
+  .chip.disabled { opacity: .45; cursor: not-allowed; }
+  .chip.static { cursor: default; }
+  .chip .swatch { width: 9px; height: 9px; border-radius: 2px; flex: none; }
+
+  /* Compact segmented control, for the chart view toggle in a section head. */
+  .seg-sm { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r);
+            overflow: hidden; background: var(--surface); }
+  .seg-sm button {
+    appearance: none; border: 0; background: transparent; cursor: pointer;
+    font: 500 11px/1 var(--sans); letter-spacing: .02em;
+    color: var(--ink-2); padding: 6px 11px;
+  }
+  .seg-sm button + button { border-left: 1px solid var(--line); }
+  .seg-sm button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+  .seg-sm button:hover:not([aria-pressed="true"]) { background: var(--surface-sunk); }
+
+  .results { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; min-width: 0; }
+
+  .sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; margin-bottom: 11px; flex-wrap: wrap; }
+
+  /* Export control. Quiet by default: it is a utility, not a call to action,
+     and it sits beside a heading that matters more than it does. */
+  .svg-export {
+    margin-left: auto; font: 500 11px/1 var(--sans); color: var(--ink-3);
+    background: none; border: 1px solid var(--line); border-radius: var(--r);
+    padding: 5px 9px; cursor: pointer; white-space: nowrap;
+  }
+  .svg-export:hover { color: var(--ink); border-color: var(--ink-3); background: var(--surface-sunk); }
+  .svg-export:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  @media print { .svg-export { display: none; } }
+  .sec-head h2 {
+    font: 600 12px/1 var(--mono); letter-spacing: .13em; text-transform: uppercase;
+    color: var(--ink-3); margin: 0;
+  }
+  .sec-head .meta { font: 400 11.5px/1 var(--mono); color: var(--ink-3); }
+
+  /* recommendation */
+  .rec {
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--pick);
+    border-radius: var(--r);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+  .rec-top { padding: 17px 19px 15px; display: grid; gap: 13px; }
+  .rec-id { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .badge-pick {
+    font: 600 9.5px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase;
+    background: var(--pick-soft); color: var(--pick);
+    padding: 4px 7px; border-radius: 2px; flex: none;
+  }
+  .rec-name { font: 600 19px/1.2 var(--sans); letter-spacing: -.012em; }
+  .rec-score { margin-left: auto; font: 600 22px/1 var(--mono); color: var(--pick); font-variant-numeric: tabular-nums; }
+
+  .axisbars { display: grid; gap: 7px; }
+  .abar { display: grid; grid-template-columns: 112px 1fr 38px; gap: 10px; align-items: center; }
+  .abar .n { font-size: 11.5px; color: var(--ink-2); }
+  .abar .n em { font-style: normal; color: var(--ink-3); font-family: var(--mono); font-size: 10px; }
+  .track { height: 7px; background: var(--surface-sunk); border-radius: 4px; overflow: hidden; }
+  .fill { height: 100%; background: var(--accent); border-radius: 4px; transition: width .22s ease; }
+  .abar .v { font: 500 11.5px/1 var(--mono); text-align: right; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+
+  .spec { border-top: 1px solid var(--line-soft); background: var(--surface-sunk); padding: 15px 19px 17px; }
+  .spec h3 {
+    font: 600 9.5px/1 var(--mono); letter-spacing: .13em; text-transform: uppercase;
+    color: var(--ink-3); margin: 0 0 11px;
+  }
+  .spec dl { display: grid; grid-template-columns: 148px minmax(0,1fr); gap: 7px 14px; margin: 0; }
+  .spec dt { font: 500 11.5px/1.45 var(--sans); color: var(--ink-3); }
+  .spec dd { margin: 0; font: 400 12px/1.45 var(--mono); color: var(--ink); word-break: break-word; overflow-wrap: anywhere; }
+  /* Holdout confirmation: visually separated from the spec above it, because
+     it is a different claim -- measured on a window the ranking never saw. */
+  .holdout { margin-top: 15px; padding-top: 13px; border-top: 1px dashed var(--line); }
+  .holdout h3 { margin: 0 0 9px; font: 600 11px/1.3 var(--sans); letter-spacing: .07em;
+                text-transform: uppercase; color: var(--ink-2); }
+  .holdout h3 .meta { font-weight: 400; letter-spacing: 0; text-transform: none;
+                      color: var(--ink-3); margin-left: 7px; }
+  .holdout dl { display: grid; grid-template-columns: 148px minmax(0,1fr); gap: 6px 14px; margin: 0; }
+  .holdout dt { font: 500 11.5px/1.45 var(--sans); color: var(--ink-3); }
+  .holdout dd { margin: 0; font: 400 12px/1.45 var(--mono); color: var(--ink); }
+  .holdout .note { margin: 10px 0 0; }
+  @media (max-width: 560px) { .holdout dl { grid-template-columns: 1fr; gap: 2px 0; } }
+
+  .spec dd .hl { color: var(--accent-ink); font-weight: 500; }
+
+  .flags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 13px; }
+  .flag {
+    font: 500 10.5px/1 var(--mono); padding: 5px 8px; border-radius: 2px;
+    border: 1px solid currentColor;
+  }
+  .flag.ok   { color: var(--good); }
+  .flag.warn { color: var(--warn); }
+  .flag.bad  { color: var(--crit); }
+
+  /* runners */
+  .runners { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 11px; }
+  .runner { padding: 13px 14px; display: grid; gap: 9px; }
+  .runner .rk { font: 600 9.5px/1 var(--mono); letter-spacing: .1em; }
+  .runner:nth-child(1) .rk { color: var(--rank2); }
+  .runner:nth-child(2) .rk { color: var(--rank3); }
+  .runner .nm { font-size: 13px; font-weight: 600; line-height: 1.25; }
+  .runner .sc { font: 500 12px/1 var(--mono); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .minibars { display: grid; gap: 4px; }
+  .minibar { display: grid; grid-template-columns: 1fr; }
+  .minibar .track { height: 4px; }
+
+  /* chart */
+  .chartwrap { padding: 15px 17px 17px; }
+  svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .axis-line { stroke: var(--line); stroke-width: 1; }
+  .grid-line { stroke: var(--line-soft); stroke-width: 1; }
+  .ax-label { font: 500 10.5px var(--mono); fill: var(--ink-3); }
+  .ax-title { font: 600 10.5px var(--mono); fill: var(--ink-2); letter-spacing: .05em; }
+  .dot { stroke: var(--surface); stroke-width: 1; }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 11px; font: 400 11px/1 var(--mono); color: var(--ink-3); }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .swatch { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+
+  /* metric detail table */
+  .tablewrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; min-width: 760px; }
+  thead th {
+    position: sticky; top: 0;
+    background: var(--surface);
+    text-align: right; padding: 9px 8px;
+    font: 600 10px/1.3 var(--mono); letter-spacing: .06em; text-transform: uppercase;
+    color: var(--ink-3); border-bottom: 1.5px solid var(--line); white-space: nowrap;
+  }
+  thead th:first-child { text-align: left; }
+  tbody td { padding: 7px 8px; text-align: right; border-bottom: 1px solid var(--line-soft); font-family: var(--mono); font-variant-numeric: tabular-nums; color: var(--ink-2); }
+  tbody td:first-child { text-align: left; font-family: var(--sans); color: var(--ink); }
+  tbody tr.top1 td { background: var(--pick-soft); }
+  tbody tr.top1 td:first-child { font-weight: 600; }
+  tbody tr:hover td { background: var(--surface-sunk); }
+  tbody tr.top1:hover td { background: var(--pick-soft); }
+
+  /* Rows whose trace is currently drawn above. The left rule is the carrier --
+     a background tint alone fights with .top1, which a plotted row often is. */
+  /* The tint has to survive sitting next to .top1, which a plotted row often
+     also is, and has to be legible at a glance from the plot above. The
+     earlier --surface-sunk was within a few percent of the page background. */
+  /* Distinct from --pick-soft, which means "recommended". A row can be both,
+     and the two facts are unrelated: one is the framework's choice, the other
+     is what the reader happens to be looking at. */
+  tbody tr.plotted td { background: var(--accent-soft); }
+  tbody tr.plotted:hover td { background: var(--accent-soft); }
+  tbody tr.plotted td:first-child { font-weight: 600; }
+  tbody tr.plotted td { border-top: 1px solid var(--accent); border-bottom: 1px solid var(--accent); }
+
+  /* The trace's own colour, carried into the row. `.swatch` alone collapses
+     here -- it sets width/height on an inline span, which only takes effect
+     inside the flex container a chip provides. */
+  .row-swatch {
+    display: inline-block; width: 9px; height: 9px; border-radius: 50%;
+    margin-right: 6px; vertical-align: baseline;
+  }
+
+  /* A reference forecast that fits nothing, named as such wherever it appears.
+     It ranks like any other candidate, so the label has to carry the fact. */
+  .tag-base {
+    display: inline-block; margin-left: 6px; padding: 0 5px;
+    border: 1px solid var(--ink-3); border-radius: 3px;
+    font-family: var(--mono); font-size: 10px; line-height: 15px;
+    color: var(--ink-2); text-transform: lowercase; white-space: nowrap;
+  }
+  tbody tr.baseline-row td:first-child { font-style: italic; }
+
+  /* "tied with leader" -- the record cannot separate this candidate from the
+     top one. Deliberately as prominent as the rank it qualifies. */
+  .tag-tied {
+    display: inline-block; margin-left: 6px; padding: 0 5px;
+    border: 1px solid var(--warn); border-radius: 3px;
+    font-family: var(--mono); font-size: 10px; line-height: 15px;
+    color: var(--warn); white-space: nowrap;
+  }
+  .tag-leader { border-color: var(--accent); color: var(--accent-ink); }
+
+  /* The non-family part of a candidate label: present for identification,
+     but it should not compete with the family name for attention. */
+  .lbl-rest { color: var(--ink-3); font-family: var(--mono); font-size: 11px; }
+  .cellbar { display: inline-block; height: 3px; background: var(--accent); vertical-align: middle; margin-right: 5px; border-radius: 2px; }
+  td.dim { color: var(--ink-3); }
+
+  /* problem card */
+  .problem { padding: 15px 17px 17px; }
+  .probe { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 11px; margin: 12px 0 14px; }
+  .probe .cell { background: var(--surface-sunk); border-radius: var(--r); padding: 10px 12px; }
+  .probe .k { font: 500 10px/1.3 var(--mono); color: var(--ink-3); text-transform: uppercase; letter-spacing: .07em; }
+  .probe .v { font: 600 17px/1.2 var(--mono); margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .verdict { padding: 11px 13px; border-radius: var(--r); font-size: 12.5px; line-height: 1.5; border: 1px solid; }
+  .verdict.simple { color: var(--good); border-color: var(--good); background: color-mix(in srgb, var(--good) 7%, transparent); }
+  .verdict.flex   { color: var(--warn); border-color: var(--warn); background: color-mix(in srgb, var(--warn) 7%, transparent); }
+  .verdict b { font-weight: 600; }
+  .shortlist { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+  .chip { font: 500 11px/1 var(--mono); padding: 5px 8px; border-radius: 2px; border: 1px solid var(--line); color: var(--ink-2); }
+  .chip.in { border-color: var(--accent); color: var(--accent-ink); background: var(--accent-soft); }
+  .rejected { margin-top: 12px; font-size: 11.5px; color: var(--ink-3); line-height: 1.6; }
+  .rejected li { margin-bottom: 3px; }
+  .rejected code { font-family: var(--mono); color: var(--ink-2); }
+
+  .note { font-size: 11.5px; color: var(--ink-3); line-height: 1.55; margin-top: 11px; }
+
+  footer { margin-top: 34px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--ink-3); line-height: 1.6; }
+
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+  /* An axis this view cannot score. Stated plainly rather than coloured like
+     an error: nothing is broken, the weighting is simply not the one the
+     manifest declares, and the reader needs to know which. */
+  .axis-inert, .axis-partial {
+    font: 500 10.5px/1.45 var(--sans);
+    margin-top: 3px;
+  }
+  .axis-inert { color: var(--warn, #9A5B00); }
+  .axis-partial { color: var(--ink-3); }
+  .wlab.is-inert .wname { opacity: .6; }

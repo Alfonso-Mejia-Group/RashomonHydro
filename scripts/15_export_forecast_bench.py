@@ -1,0 +1,557 @@
+"""Score the forecast architectures and export them for the dashboard.
+
+This replaces the bench's old "forecast" candidates, which were not forecasts:
+they were valid-time models restricted to forecast-feasible inputs, trained and
+scored on OBSERVED forcing with no lead dimension at all. Reported skill
+therefore assumed the input forecasts were perfect (PORTING_NOTES 18.2). The
+candidates written here are backtested over real issue times with real GFS
+forcing, so their error includes the forcing's own error growing with lead --
+which is the thing the archive was extracted to measure.
+
+**Interim partitions.** The bench splits at 2023-07-01 / 2024-02-01, and the GFS
+archive currently runs to 2023-05-31, so both of those windows are empty. Until
+extraction reaches them this script uses its own boundaries, declared in the
+payload as `interim: true` and surfaced in the dashboard. The forecast and
+simulation tasks are therefore NOT on the same partitions yet, and no comparison
+between the two halves is valid until they are.
+
+    python scripts/15_export_forecast_bench.py
+    python scripts/15_export_forecast_bench.py --origins 80   # cheaper
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+import warnings
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+warnings.filterwarnings("ignore")
+
+import numpy as np                                        # noqa: E402
+import pandas as pd                                       # noqa: E402
+
+from guntersville import config as cfg                    # noqa: E402
+from guntersville import forecast as F                    # noqa: E402
+from guntersville import gfs as ggfs                      # noqa: E402
+from rashomon import metrics as gm                    # noqa: E402
+from rashomon.repository import build_repository      # noqa: E402
+
+BENCH = ROOT / "dashboard" / "data" / "bench.json"
+SERIES = ROOT / "dashboard" / "data" / "forecast_series.json"
+
+# Interim boundaries. Replace with the bench's own (2023-07-01 / 2024-02-01)
+# once the archive reaches them.
+#
+# These sit in the later contiguous block because the TARGET has a four-month
+# hole: the Taildeck gage reports nothing from 2022-07 to 2022-10 and only 30%
+# of June and 50% of November, while GFS has 112-124 cycles in every one of
+# those months. It is a gage outage, not an extraction gap, so it will not fill
+# in. A window spanning it leaves the sliding training window empty -- the first
+# attempt put select at 2022-10-01 and every backtest returned zero rows.
+# The bench's OWN windows, both reachable since the GFS archive passed
+# 2024-08-30 (2026-10-16). These are the same partitions the simulation half
+# is scored on, so for the first time the two halves are comparable.
+#
+#   select  2023-07-01 -> 2024-01-31   860 scorable origins
+#   test    2024-02-01 -> 2024-09-14   866 scorable origins
+#
+# The test window ends where the bench ends it: the Taildeck gage steps
+# -2.2 degC around 2024-09-15 and stops being a usable reference (section 10).
+SELECT_START = pd.Timestamp("2023-07-01", tz="UTC")
+TEST_START = pd.Timestamp("2024-02-01", tz="UTC")
+
+#: Training window and retraining cadence, from the search on 2026-10-02:
+#: 1536 h (4 horizons) was best for every architecture, by a wide margin.
+TRAIN_WINDOW_HOURS = 1536
+REFIT_EVERY = 12
+
+
+def climatology(train: pd.DataFrame, target: str) -> callable:
+    """Hour-of-year mean from the training origins, interpolated across gaps.
+
+    An hour-of-year key the training window never saw used to fall back to the
+    ANNUAL mean. For a variable with a 17 degC seasonal range that is not a
+    neutral default -- it is a wrong answer with the seasonal cycle removed.
+    The archive starts 2021-07-15 and the gage is out 2022-07 to 2022-10, so
+    early-July keys had no coverage at all and resolved to 17.63 degC against
+    observations near 28 degC. Damped persistence, which is climatology plus a
+    decayed anomaly, inherited that directly (select RMSE 7.4 against 0.9 on the
+    hold-out), and every skill score in the bench is measured against this same
+    reference, so an inflated reference error flatters every candidate.
+
+    Interpolating over the hour-of-year index instead carries the seasonal cycle
+    through a gap, which is what a climatology is for. The annual mean survives
+    only as a last resort for keys outside the observed range entirely.
+    """
+    key = train["valid_time"].dt.dayofyear * 24 + train["valid_time"].dt.hour
+    table = train.groupby(key)[target].mean()
+
+    # Reindex onto the full hour-of-year grid and interpolate the holes, wrapping
+    # the ends so a gap spanning New Year is filled from both sides.
+    full = table.reindex(range(1, 367 * 24))
+    filled = (pd.concat([full, full, full])
+              .interpolate(method="linear", limit_direction="both")
+              .iloc[len(full):2 * len(full)])
+    filled.index = full.index
+    overall = float(train[target].mean())
+
+    def predict(frame):
+        k = frame["valid_time"].dt.dayofyear * 24 + frame["valid_time"].dt.hour
+        return k.map(filled).fillna(overall).to_numpy(dtype="float64")
+    return predict
+
+
+def skill(pred, obs, ref) -> float:
+    a, b = gm.mse(pred, obs), gm.mse(ref, obs)
+    if not np.isfinite(b) or b <= 0:
+        return float("nan")
+    return float(np.clip(1.0 - a / b, 0.0, 1.0))
+
+
+def score_backtest(res: pd.DataFrame, ref_fn) -> dict:
+    """The taxonomy's metrics, as far as they are defined for a forecast.
+
+    Several do not transfer. `crps_skill` needs a predictive distribution and
+    none of these architectures emit one. `feature_attribution` is a Shapley
+    statistic over a single fitted model, and a 384-model design has no single
+    model to attribute over. Those are left undefined rather than approximated:
+    taxonomy._to_unit scores an undefined metric neutral, which is honest, while
+    a fabricated value would quietly move the ranking.
+    """
+    if res.empty:
+        return {}
+    obs = res["observed"].to_numpy(dtype="float64")
+    pred = res["predicted"].to_numpy(dtype="float64")
+    ref = ref_fn(res)
+
+    out = {"level_skill": skill(pred, obs, ref)}
+
+    cut = np.nanquantile(obs, 0.9)
+    m = obs >= cut
+    out["tail_skill"] = skill(pred[m], obs[m], ref[m]) if m.sum() >= 10 else float("nan")
+
+    # Shape, per issued forecast: does the trajectory peak when and where the
+    # observed one does? This is the lead-resolved analogue of the simulation
+    # side's rolling-window version, and the quantity scheduling binds on.
+    def peak_err(col):
+        t_err, m_err = [], []
+        for _, g in res.groupby("origin"):
+            if len(g) < 8:
+                continue
+            o = g["observed"].to_numpy(); p = g[col].to_numpy()
+            t_err.append(abs(int(p.argmax()) - int(o.argmax())) / len(g))
+            m_err.append(abs(float(p.max()) - float(o.max())))
+        if not t_err:
+            return float("nan")
+        return float(np.mean(t_err) + np.mean(m_err) / max(obs.std(), 1e-9))
+
+    res = res.copy()
+    res["_ref"] = ref
+    e_m, e_r = peak_err("predicted"), peak_err("_ref")
+    out["shape_skill"] = (float(np.clip(1 - e_m / e_r, 0, 1))
+                          if np.isfinite(e_m) and np.isfinite(e_r) and e_r > 0
+                          else float("nan"))
+
+    # Drift: skill in the last month of origins against the first.
+    month = res["origin"].dt.tz_localize(None).dt.to_period("M")
+    sk = []
+    for _, g in res.groupby(month):
+        if len(g) < 50:
+            continue
+        sk.append(skill(g["predicted"], g["observed"], ref_fn(g)))
+    sk = [s for s in sk if np.isfinite(s)]
+    out["drift_robustness"] = (float(np.clip(sk[-1] / sk[0], 0, 1))
+                               if len(sk) >= 2 and sk[0] > 0 else float("nan"))
+
+    out["rmse"] = float(np.sqrt(np.mean((pred - obs) ** 2)))
+    out["bias"] = float(np.mean(pred - obs))
+    return out
+
+
+class _PersistenceCard:
+    """Stand-in repository card for the one architecture that has no learner."""
+    name = "Persistence"
+    tags = frozenset({"baseline", "exact_attribution", "extrapolates"})
+    complexity_class = 0
+    note = "The reference every forecast must beat."
+
+
+_PERSISTENCE_CARD = _PersistenceCard()
+
+
+def _fmt(v) -> str:
+    """Format a score for the progress line, tolerating None.
+
+    A None here used to abort the whole sweep via a TypeError in the format
+    string -- six hours of work lost to a print. A metric that could not be
+    computed is a thing to report, not to crash on.
+    """
+    return "   n/a" if v is None else f"{v:6.3f}"
+
+
+def _row(card, arch, features: list) -> dict:
+    """One bench candidate: an architecture fitted with a particular learner.
+
+    Both axes carry cost. The architecture decides how many fitted objects an
+    operator maintains; the learner decides whether any of them can be read.
+    Reporting a single `tags` list that merges the two keeps them comparable on
+    the same interpretability and maintainability axes as the simulation half.
+    """
+    t = card.tags
+    anchored = "anchor" in arch.name or "autoregressive" in arch.name
+    return {
+        "model_id": f"{card.name}/{arch.name}",
+        "architecture": arch.name,
+        "learner": card.name,
+        # `family` drives the colour map, which is keyed on learner names -- so
+        # the plot shows learner variety, and the chip text carries the
+        # architecture.
+        "family": card.name,
+        "feature_set": "gfs_forcing",
+        "hyperparam": "card defaults",
+        "n_models": int(arch.n_models),
+        "n_features": len(features),
+        "inputs": sorted(features),
+        "engineered": ["_anchor", "_lead"] if anchored else [],
+        "dependency_surface": len(features),
+        "train_window_hours": TRAIN_WINDOW_HOURS,
+        "refit_every": REFIT_EVERY,
+        "is_probabilistic": "probabilistic" in t,
+        "handles_missing_natively": "handles_missing_natively" in t,
+        "inputs_available": True,
+        "in_shortlist": True,
+        "complexity_class": int(card.complexity_class),
+        "tags": sorted({"forecast", "anchored" if anchored else "blind"} | set(t)),
+        "note": f"{arch.description}. {card.note or ''}".strip(),
+        "effective_dof": None,
+        "ma": 0, "align": "right",
+        # Transparency is the product of both axes: an exactly-attributable
+        # learner replicated 384 times is not transparent in operation, and one
+        # opaque model is not transparent however few there are.
+        "feature_attribution": 1.0 if "exact_attribution" in t else 0.3,
+        "structural_transparency": round(
+            (1.0 if "exact_attribution" in t else 0.35 if "linear" in t else 0.15)
+            * (1.0 if arch.n_models == 1 else 0.5 if arch.n_models <= 16 else 0.25), 3),
+        "reproducibility": 1.0,
+    }
+
+
+#: Columns every scored row must carry, set once in main() to the union across
+#: all architectures so the comparison rests on identical evidence.
+SCORE_COLUMNS: list = []
+
+
+def _score_into(row: dict, series: dict, idx: int, arch, frame, features,
+                windows: dict, ref_fn, args) -> None:
+    """Backtest `arch` over each window, writing scores and plot traces."""
+    for win, origins in windows.items():
+        if not origins:
+            continue
+        res = F.backtest(arch, frame, features, origins,
+                         train_window_hours=TRAIN_WINDOW_HOURS,
+                         refit_every=REFIT_EVERY,
+                         score_columns=SCORE_COLUMNS)
+        m = score_backtest(res, ref_fn)
+        prefix = "" if win == "select" else "holdout_"
+        for k, v in m.items():
+            row[prefix + k] = (None if v is None or not np.isfinite(v)
+                               else round(float(v), 5))
+        row[prefix + "coverage"] = round(float(res.attrs.get("coverage", 1.0)), 4)
+        if res.empty:
+            continue
+
+        # RMSE against lead, which is the forecast-specific view.
+        by = (res.assign(l=res.lead_hour)
+              .groupby("l").error.apply(lambda e: float(np.sqrt(np.mean(e ** 2)))))
+        row[prefix + "rmse_by_lead"] = {int(k): round(v, 4) for k, v in by.items()}
+
+        # A single pooled RMSE weights hour 3 and hour 384 alike, and the error
+        # grows roughly fivefold between them -- so the scalar describes no lead
+        # in particular. Bands give the shape without requiring the reader to
+        # open the per-lead series.
+        BANDS = ((0, 24), (24, 72), (72, 168), (168, 384))
+        band = {}
+        for lo_h, hi_h in BANDS:
+            g_ = res[(res.lead_hour > lo_h) & (res.lead_hour <= hi_h)]
+            if len(g_):
+                band[f"{lo_h}-{hi_h}h"] = round(
+                    float(np.sqrt(np.mean(g_.error ** 2))), 4)
+        row[prefix + "rmse_by_band"] = band
+
+        # Coverage per lead, because it is not uniform: an origin issued in
+        # mid-July verifies into the August gage hole at long lead while its
+        # short leads land in July and survive. A single coverage figure hides
+        # that the evidence thins with lead.
+        full = (res.origin.nunique() or 1)
+        cov_lead = (res.groupby("lead_hour").origin.nunique() / full)
+        row[prefix + "coverage_by_lead"] = {
+            int(k): round(float(v), 3) for k, v in cov_lead.items()}
+
+        # MEASURED coverage of the nominal 95% band. Reported rather than
+        # assumed: the GP's latent posterior has run as wide as 20 degC against
+        # a sub-degree RMSE on this data, so a band labelled "95%" would be
+        # misleading. The dashboard prints what the band actually caught.
+        if "predicted_sd" in res.columns and res.predicted_sd.notna().any():
+            ok = res.predicted_sd.notna() & res.error.notna()
+            if ok.any():
+                hit = (res.error[ok].abs()
+                       <= 1.959963985 * res.predicted_sd[ok]).mean()
+                row[prefix + "cover95"] = round(float(hit), 4)
+
+        # Traces: a handful of issued forecasts, predicted and observed against
+        # lead. This is what the dashboard draws.
+        pick = origins[:: max(1, len(origins) // args.traces)][:args.traces]
+        tr = []
+        for org in pick:
+            g = res[res.origin == org].sort_values("lead_hour")
+            if g.empty:
+                continue
+            item = {
+                "origin": org.strftime("%Y-%m-%dT%H:%MZ"),
+                "lead": [int(x) for x in g.lead_hour],
+                "pred": [round(float(x), 2) for x in g.predicted],
+                "obs": [round(float(x), 2) for x in g.observed],
+            }
+            if "predicted_sd" in g.columns and g.predicted_sd.notna().any():
+                item["sd"] = [None if not np.isfinite(x) else round(float(x), 3)
+                              for x in g.predicted_sd]
+            tr.append(item)
+        # Assignment, not setdefault: re-scoring a candidate into an existing
+        # export must replace its traces. setdefault silently kept the stale
+        # ones and dropped the new -- which looked exactly like the exporter
+        # having failed to write `sd` at all.
+        series.setdefault(str(idx), {})[win] = tr
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--origins", type=int, default=120,
+                    help="cap on origins scored per window (cost control)")
+    ap.add_argument("--traces", type=int, default=6,
+                    help="issued forecasts to export per window, for the plot")
+    ap.add_argument("--learners", default="all",
+                    help="comma-separated repository card names, or 'all', or "
+                         "'linear' for the complexity-class 1-2 cards only")
+    ap.add_argument("--budget", type=float, default=240.0,
+                    help="seconds a single (learner, architecture) pair may cost "
+                         "before it is skipped; each pair's cost is measured, "
+                         "not guessed from its tags")
+    args = ap.parse_args()
+
+    # The forecast half used to be one bare Ridge applied to every architecture,
+    # which meant the whole comparison was conducted inside the single worst
+    # family in the repository: on the archive ExtraTrees scores 1.26 degC against
+    # Ridge's 2.31. Crossing the repository with the architectures separates
+    # "which structure" from "which learner" instead of confounding them.
+    cards = {c.name: c for c in build_repository()}
+    if args.learners == "all":
+        chosen = list(cards.values())
+    elif args.learners == "linear":
+        chosen = [c for c in cards.values() if c.complexity_class <= 2]
+    else:
+        want = [w.strip() for w in args.learners.split(",") if w.strip()]
+        missing = [w for w in want if w not in cards]
+        if missing:
+            raise SystemExit(f"unknown learner(s) {missing}; "
+                             f"have {sorted(cards)}")
+        chosen = [cards[w] for w in want]
+    print(f"learners: {[c.name for c in chosen]}", flush=True)
+
+    t0 = time.time()
+    frame = ggfs.lead_resolved_frame()
+    features = [c for c in ("TA", "TD", "RW") if c in frame.columns]
+    print(f"frame {len(frame):,} rows, {frame.analysis_time.nunique():,} cycles, "
+          f"features {features}", flush=True)
+
+    # Scorable origins: warm-up behind, a full horizon of truth ahead, on cycle.
+    o = pd.DatetimeIndex(sorted(frame.analysis_time.unique()))
+    warm = pd.Timedelta(hours=cfg.FORECAST_WARMUP_HOURS)
+    hor = pd.Timedelta(hours=cfg.FORECAST_HORIZON_HOURS)
+    ok = o[(o >= frame.valid_time.min() + warm)
+           & (o <= frame.valid_time.max() - hor)
+           # Cycle hours are a property of the MODEL RUN, so test them in UTC
+           # regardless of what timezone the frame is carrying. Tested in local
+           # time this silently kept winter cycles and dropped summer ones,
+           # because an 18Z run is 12:00 CST but 13:00 CDT.
+           & (o.tz_convert("UTC").hour % cfg.FORECAST_ISSUE_INTERVAL_HOURS == 0)]
+
+    def _cap(origins, n):
+        """Thin `origins` to at most `n`, SPREAD across the window.
+
+        Slicing the head instead collapsed a 4.5-month selection window into its
+        first three weeks: 545 origins became 2023-07-01..2023-07-23, so the
+        scores described late July rather than the window they were labelled
+        with, and the seasonal span the window exists to cover was discarded.
+        """
+        if n is None or len(origins) <= n:
+            return origins
+        step = len(origins) / n
+        return [origins[int(i * step)] for i in range(n)]
+
+    windows = {
+        "select": _cap([t for t in ok if SELECT_START <= t < TEST_START], args.origins),
+        "holdout": _cap([t for t in ok if t >= TEST_START], args.origins),
+    }
+    for k, v in windows.items():
+        print(f"  {k:<8} {len(v):>4} origins  "
+              f"{v[0]:%Y-%m-%d} -> {v[-1]:%Y-%m-%d}" if v else f"  {k}: none", flush=True)
+
+    train_ref = frame[frame.analysis_time < SELECT_START]
+    ref_fn = climatology(train_ref, cfg.TARGET)
+
+    # Every architecture is scored on the SAME rows. The union of what any of
+    # them needs becomes what all of them need, so a candidate cannot gain an
+    # easier evaluation set by requiring less. See backtest's note.
+    probe_cards = chosen or list(cards.values())
+    score_columns = sorted({
+        c
+        for card in probe_cards[:1]
+        for a in F.comparison_set(card.factory, max_lead=cfg.FORECAST_HORIZON_HOURS)
+        for c in a.needs_columns()
+    } | set(F.Persistence().needs_columns())
+      | set(F.DampedPersistence().needs_columns()))
+    global SCORE_COLUMNS
+    SCORE_COLUMNS = score_columns
+    print(f"scored rows require: {score_columns or '(forcing + target only)'}",
+          flush=True)
+
+    candidates, series, skipped = [], {}, []
+    idx = -1
+
+    # Cost guard. The pairs differ by three orders of magnitude -- a GPR at one
+    # model against an MLP at 384 -- and a tag-based rule gets it wrong in both
+    # directions: GPR-linear and SVR-linear are both "kernel", but one fits in
+    # 0.1 s and the other in 6.8 s. So measure each learner once on the cheapest
+    # architecture and project from that, rather than encoding a guess.
+    # Cost guard, measured on BOTH code paths.
+    #
+    # One probe is not enough. The direct architectures cost a fit; the
+    # recursive ones cost a Python loop of ~128 single-row `predict` calls per
+    # origin, and the scheduled-sampling variants multiply that by `rounds`
+    # unrolls taken over the whole TRAINING window, which is far larger than the
+    # window being predicted. Scoring them off the direct probe -- they report
+    # n_models = 1, so the n_models term does nothing -- underestimated an
+    # ExtraTrees scheduled-sampling pair by well over an order of magnitude, and
+    # the sweep sat on it for ten minutes before being killed. A learner whose
+    # single `predict` is cheap (Ridge) and one whose `predict` evaluates 200
+    # trees differ hugely here and not at all in the direct probe.
+    print("calibrating learner cost (direct and recursive)...", flush=True)
+    probe = windows["holdout"][:2] or windows["select"][:2]
+
+    def _time(arch):
+        t = time.time()
+        try:
+            F.backtest(arch, frame, features, probe,
+                       train_window_hours=TRAIN_WINDOW_HOURS,
+                       refit_every=REFIT_EVERY)
+            return (time.time() - t) / max(len(probe), 1)
+        except Exception as exc:
+            print(f"    probe failed ({type(exc).__name__}): {str(exc)[:60]}",
+                  flush=True)
+            return float("inf")
+
+    unit, unit_ar = {}, {}
+    for card in chosen:
+        unit[card.name] = _time(F.Anchored(F.SingleModel(card.factory,
+                                                         name="single")))
+        unit_ar[card.name] = _time(F.Autoregressive(card.factory))
+        print(f"  {card.name:<22}{unit[card.name]:>8.2f} s direct "
+              f"{unit_ar[card.name]:>9.2f} s recursive", flush=True)
+
+    n_org = sum(len(v) for v in windows.values())
+
+    def projected(card, arch):
+        """Seconds this pair should take, from whichever probe matches it."""
+        name = arch.name
+        if "autoregressive" in name:
+            cost = unit_ar[card.name] * n_org
+            # Scheduled sampling refits `rounds` times and unrolls over the
+            # training window between each, so it is several times the plain
+            # recursive cost rather than equal to it.
+            rounds = int(getattr(arch, "rounds", 1))
+            if rounds > 1:
+                cost *= rounds * 2
+            return cost
+        return unit[card.name] * n_org * max(arch.n_models, 1) ** 0.75
+
+    # Persistence first, and exactly once: it has no learner, so emitting it
+    # inside the learner loop would put twelve identical baselines in the pool
+    # and flatter every relative score measured against that pool.
+    for label, arch in (("Persistence", F.Persistence()),
+                        ("DampedPersistence",
+                         F.DampedPersistence(climatology=ref_fn))):
+        idx += 1
+        prow = _row(_PERSISTENCE_CARD, arch, features)
+        prow.update({"model_id": label, "learner": label, "family": label,
+                     "hyperparam": "none", "structural_transparency": 1.0,
+                     "feature_attribution": 1.0, "inputs": [], "n_features": 0,
+                     "dependency_surface": 0, "engineered": ["_anchor"],
+                     "complexity_class": 0,
+                     "note": arch.description,
+                     "tags": ["forecast", "anchored", "baseline"]})
+        _score_into(prow, series, idx, arch, frame, features, windows,
+                    ref_fn, args)
+        series.setdefault(str(idx), {})["model_id"] = label
+        candidates.append(prow)
+        print(f"  {label + ' (baseline)':<40} select RMSE "
+              f"{_fmt(prow.get('rmse'))}   holdout {_fmt(prow.get('holdout_rmse'))}", flush=True)
+
+    for card in chosen:
+        archs = F.comparison_set(card.factory, max_lead=cfg.FORECAST_HORIZON_HOURS)
+        for arch in archs:
+            est = projected(card, arch)
+            if est > args.budget:
+                print(f"  skip {card.name}/{arch.name}: ~{est/60:.0f} min "
+                      f"projected ({arch.n_models} fitted objects), "
+                      f"budget {args.budget/60:.0f} min", flush=True)
+                skipped.append(f"{card.name}/{arch.name}")
+                continue
+            idx += 1
+            row = _row(card, arch, features)
+            _score_into(row, series, idx, arch, frame, features, windows,
+                        ref_fn, args)
+            series.setdefault(str(idx), {})["model_id"] = row["model_id"]
+            candidates.append(row)
+            print(f"  {row['model_id']:<40} select RMSE "
+                  f"{_fmt(row.get('rmse'))}   holdout {_fmt(row.get('holdout_rmse'))}", flush=True)
+
+
+    bench = json.loads(BENCH.read_text(encoding="utf8"))
+    bench["uses"]["forecast"] = {"candidates": candidates, "problems": {}}
+    from rashomon import provenance as _pv
+    bench["forecast_provenance"] = _pv.stamp(seed=0)
+    bench["forecast_windows"] = {
+        "interim": False,
+        "reason": ("the bench's own partitions, both fully populated. August "
+                   "2024 carries only 194 gage observations against ~744 for a "
+                   "full month, so origins issued from mid-July onward verify "
+                   "into that hole -- read `coverage`, not the origin count"),
+        "select_start": SELECT_START.strftime("%Y-%m-%d"),
+        "test_start": TEST_START.strftime("%Y-%m-%d"),
+        "train_window_hours": TRAIN_WINDOW_HOURS,
+        "horizon_hours": cfg.FORECAST_HORIZON_HOURS,
+        "skipped_pairs": skipped,
+    }
+    BENCH.write_text(json.dumps(bench, indent=1, ensure_ascii=False), encoding="utf8")
+
+    SERIES.write_text(json.dumps({
+        "generated": pd.Timestamp.utcnow().strftime("%Y-%m-%d %H:%M UTC"),
+        "horizon_hours": cfg.FORECAST_HORIZON_HOURS,
+        "windows": bench["forecast_windows"],
+        "series": series,
+    }, separators=(",", ":")), encoding="utf8")
+
+    print(f"\nwrote {len(candidates)} forecast candidates to {BENCH.name}")
+    print(f"wrote {SERIES.name} ({SERIES.stat().st_size/1024:.0f} KB) "
+          f"in {time.time()-t0:.0f}s")
+    print("   rebuild the page with:  python dashboard/build.py")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

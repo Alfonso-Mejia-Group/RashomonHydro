@@ -1,0 +1,158 @@
+# Commercial building electricity demand -- the SECOND worked example.
+#
+# Its job is to be different from guntersville.yaml in every way the framework
+# claims not to care about, so that "general" stops being an assertion:
+#
+#   domain        a building, not a reservoir
+#   units         kW, not degC
+#   timezone      America/New_York, not America/Chicago
+#   axis NAMES    operating_cost and auditability, not maintainability and
+#                 interpretability -- the three slots are structural, the
+#                 words in them are the user's
+#   reference     same-hour-last-week, not hour-of-year climatology
+#   metrics       one is not a builtin at all, resolved by import path
+#   adapter       a DataSource written against the protocol alone
+#
+# What stays identical is the part that should: three axes, one held-out
+# window read once, and the same scoring and ranking code.
+
+project:
+  name: building-demand
+  title: >-
+    Goal-directed model selection for commercial building electricity demand
+  description: >-
+    Hourly electricity demand for one mid-size commercial building over two
+    years. Synthetic and deliberately so -- the generating process is written
+    down, so there is a correct answer about which inputs matter and the
+    framework can be checked against it rather than only demonstrated.
+
+target:
+  column: kw
+  units: "kW"
+  timezone: America/New_York
+  valid_range: [0.0, 600.0]      # a meter reading below zero is a fault
+
+data:
+  adapter: framework.examples.building.sources:BuildingSource
+  params:
+    seed: 20240115               # fixed: a demonstration that moves is not one
+  exclusions:
+    - from: "2022-11-04"
+      to: "2022-11-07"
+      reason: >-
+        Meter outage. Rows are retained for prediction and excluded from
+        scoring, the same treatment the reservoir example gives its gage
+        outage -- they can be predicted, they just cannot be scored.
+
+axes:
+  accuracy:
+    weight: 0.4
+    description: Closeness to truth, weighted toward the hours that are billed.
+  operating_cost:
+    weight: 0.35
+    description: >-
+      What it costs to keep this model working -- sensors to maintain,
+      recalibration when one of them changes meaning.
+  auditability:
+    weight: 0.25
+    description: >-
+      Whether a demand charge dispute can be answered by pointing at the
+      model.
+
+metrics:
+  # --- accuracy ------------------------------------------------------------
+  - {name: level_skill, axis: accuracy, plugin: builtin:skill_vs_reference,
+     native_unit_interval: true,
+     params: {statistic: mse}}
+  - {name: shape_skill, axis: accuracy, plugin: builtin:shape_skill,
+     native_unit_interval: true,
+     params: {window_hours: 168}}
+  # NOT a builtin. Resolved by import path, no packaging, no entry point.
+  # The demand charge is set inside this window, so error here is worth
+  # several times error at 3am -- which the framework has no way to know.
+  - {name: peak_window_skill, axis: accuracy, weight: 2.0,
+     plugin: framework.examples.building.metrics:peak_window_skill,
+     native_unit_interval: true,
+     params: {hours: [14, 19], weekdays_only: true}}
+
+  # --- operating_cost ------------------------------------------------------
+  - {name: drift_robustness, axis: operating_cost,
+     plugin: builtin:drift_robustness, native_unit_interval: true}
+  - {name: input_loss_robustness, axis: operating_cost,
+     plugin: builtin:input_loss_robustness, native_unit_interval: true,
+     params: {marginalise_when_supported: true}}
+  - {name: dependency_surface, axis: operating_cost,
+     plugin: builtin:distinct_sensors,
+     higher_is_better: false, native_unit_interval: false}
+
+  # --- auditability --------------------------------------------------------
+  - {name: feature_attribution, axis: auditability,
+     plugin: builtin:attribution_concentration, native_unit_interval: true}
+  - {name: structural_transparency, axis: auditability,
+     plugin: builtin:assigned, native_unit_interval: true}
+  - {name: reproducibility, axis: auditability,
+     plugin: builtin:assigned, native_unit_interval: true}
+
+models:
+  - builtin:linear_family
+  - builtin:kernel_family
+  - builtin:tree_family
+
+windows:
+  train_end:  "2023-01-01"
+  select_end: "2023-07-01"
+  test_end:   "2023-12-31"
+  test_end_reason: >-
+    The end of the record. The badge-reader regime change falls at
+    2023-10-01, PART-WAY THROUGH the held-out window, and that placement is
+    the experiment rather than an accident of the calendar. A model leaning
+    on that sensor is accurate until it abruptly is not, so its error over
+    the window stays respectable while its drift score collapses -- a model
+    you would pick on accuracy and regret operating. Putting the break at
+    the start of the window instead was tried and is a weaker example: the
+    sensor is then simply wrong throughout, the model loses on accuracy
+    alone, and nothing about three axes is needed to see it.
+
+transformations:
+  moving_average_hours: [24, 168]
+  alignment: [right]
+  interpolation_max_gap_hours: 6
+
+evaluation:
+  common_rows: true
+  embargo: auto
+  bootstrap:
+    draws: 2000
+    unit: auto
+    seed: 0
+  acceptance: 64.0        # kW^2 MSE -- an 8 kW RMSE, stated not inferred
+
+forecast:
+  # The synthetic example forecasts too, so the forecast half can be run and
+  # checked without the reservoir data -- which a clone does not have.
+  horizon_hours: 48
+  issue_interval_hours: 6
+  warmup_hours: 336             # two weeks of history behind every origin
+  train_window_hours: 2160      # 90 days, rolling
+  refit_every: 4                # every 4th origin, i.e. daily
+  lead_bands: [[0, 6], [6, 24], [24, 48]]
+
+  architectures:
+    # Written in THIS example, importing nothing from the framework, to
+    # check that an architecture really is a plugin rather than a privilege
+    # the shipped ones enjoy.
+    - framework.examples.building.architectures:anchored_direct
+    - framework.examples.building.architectures:persistence
+
+  inputs:
+    # Only the building's own past. Its weather drivers are observations,
+    # not forecasts: claiming to know next week's outside air temperature
+    # because the column exists in the file is the single easiest way to
+    # make a backtest look far better than the live system ever would.
+    source: target_history
+
+  reference: builtin:persistence
+
+reference:
+  plugin: framework.examples.building.metrics:same_hour_last_week
+  gap_policy: interpolate

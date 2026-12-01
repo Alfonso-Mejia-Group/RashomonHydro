@@ -1,0 +1,154 @@
+# Guntersville Taildeck -- the reference instance.
+#
+# This file exists to test the schema as much as to configure the project: if
+# the manifest cannot express what this project actually does, the schema is
+# wrong, not the project. Every value below is the one currently hardcoded
+# somewhere in src/guntersville or scripts/, with a pointer where it helps.
+#
+# DRAFT. Nothing loads this yet.
+
+project:
+  name: guntersville-taildeck
+  title: >-
+    Goal-directed model selection under data sparsity: Rashomon sets for
+    reservoir water-temperature prediction
+  description: >-
+    Hourly water temperature at the Browns Ferry Taildeck station on
+    Guntersville Reservoir, 2021-2024. One station, one reservoir, four years --
+    the framework's example, not its scope.
+
+target:
+  column: TW
+  units: "degC"
+  timezone: America/Chicago        # cfg.TZ -- IANA, because DST matters
+  valid_range: [-2.0, 40.0]        # clamps recursive rollouts
+
+data:
+  adapter: guntersville.sources:TaildeckSource
+  params:
+    root: data/
+  exclusions:
+    - from: "2024-09-15"
+      reason: >-
+        Taildeck gage steps by -2.2 degC and stops being a usable reference.
+        Detected, not assumed; reported as a detection result (PORTING_NOTES 10).
+    - from: "2022-07-01"
+      to: "2022-10-31"
+      reason: >-
+        Gage offline. Rows are retained for prediction and excluded from
+        scoring -- they can be predicted, they just cannot be scored.
+
+axes:
+  accuracy:
+    weight: 0.3333
+    description: Closeness to truth, by error type.
+  maintainability:
+    weight: 0.3333
+    description: Cost of holding accuracy constant -- artefacts to retrain, sensors to keep alive.
+  interpretability:
+    weight: 0.3334
+    description: Share of output traceable to cause.
+
+metrics:
+  # --- accuracy: all prediction-based, fully pluggable ---------------------
+  - {name: level_skill,  axis: accuracy, plugin: builtin:skill_vs_reference,
+     native_unit_interval: true,
+     params: {statistic: mse}}
+  - {name: shape_skill,  axis: accuracy, plugin: builtin:shape_skill,
+     native_unit_interval: true,
+     params: {window_hours: 168}}
+  - {name: tail_skill,   axis: accuracy, plugin: builtin:skill_vs_reference,
+     native_unit_interval: true,
+     params: {statistic: mse, subset: {quantile_above: 0.9}}}
+  - {name: crps_skill,   axis: accuracy, plugin: builtin:crps_skill,
+     native_unit_interval: true,
+     params: {requires: probabilistic}}
+
+  # --- maintainability: mixed. drift and input-loss need the fitted model --
+  - {name: drift_robustness,      axis: maintainability, plugin: builtin:drift_robustness,
+     native_unit_interval: true}
+  - {name: input_loss_robustness, axis: maintainability, plugin: builtin:input_loss_robustness,
+     native_unit_interval: true,
+     params: {marginalise_when_supported: true}}
+  - {name: dependency_surface,    axis: maintainability, plugin: builtin:distinct_sensors,
+     higher_is_better: false, native_unit_interval: false}   # POOL-RELATIVE
+
+  # --- interpretability: one measured, two assigned per family -------------
+  - {name: feature_attribution,     axis: interpretability, plugin: builtin:attribution_concentration,
+     native_unit_interval: true}
+  - {name: structural_transparency, axis: interpretability, plugin: builtin:assigned,
+     native_unit_interval: true}    # assigned_per_family -- exported as such
+  - {name: reproducibility,         axis: interpretability, plugin: builtin:assigned,
+     native_unit_interval: true}
+
+models:
+  - builtin:linear_family      # GLM, Ridge, Lasso, ElasticNet, Huber, PCR
+  - builtin:kernel_family      # GPR-linear, SVR-linear
+  - builtin:tree_family        # RandomForest, ExtraTrees, HistGradientBoosting
+  - builtin:neural_family      # MLP
+  # Included although unlikely to be selected: a repository of only simple
+  # models cannot demonstrate that a simple model was sufficient.
+
+windows:
+  train_end:  "2023-07-01"
+  select_end: "2024-02-01"
+  test_end:   "2024-09-15"
+  test_end_reason: >-
+    Where the gage drifts, not where the data runs out. The record continues
+    past this date and is deliberately not used.
+
+transformations:
+  moving_average_hours: [72, 336]
+  alignment: [right, center]
+  interpolation_max_gap_hours: 12      # cfg.INTERP_MAXGAP; also sets the embargo
+
+evaluation:
+  common_rows: true
+  embargo: auto
+  bootstrap:
+    draws: 4000
+    unit: auto          # resolves to origin_block for forecasting, block otherwise
+    seed: 0
+  acceptance: 1.0       # degC^2 MSE -- stated, not inferred
+
+forecast:
+  # The second half of this project, and a genuinely different problem on the
+  # same record. A simulation fills gaps in a completed archive and may use
+  # every sensor; a forecast can only use what exists at issue time, which
+  # here means the GFS meteorology and the gage reading at the origin.
+  #
+  # Every value below is the one scripts/15_export_forecast_bench.py runs.
+  horizon_hours: 384            # = GFS_MAX_LEAD; 16 days
+  issue_interval_hours: 6       # GFS cycles 00/06/12/18Z
+  warmup_hours: 1536            # four horizons
+  train_window_hours: 1536      # rolling, not expanding
+  refit_every: 12               # every 12th origin, i.e. every 3 days
+
+  # Not evenly spaced, on purpose. Error does not decay evenly: the first day
+  # carries the operational decisions and deserves its own band, while the
+  # back half of sixteen days does not need eight.
+  lead_bands: [[0, 24], [24, 72], [72, 168], [168, 384]]
+
+  # By import path, not as builtins. These are coupled to this project's own
+  # configuration and live in its package; the core does not know what an
+  # anchor is, and should not.
+  architectures:
+    - guntersville.forecast:anchored_direct   # one model across all leads
+    - guntersville.forecast:recursive         # one-step model rolled forward
+
+  inputs:
+    # Forecast meteorology: air temperature, dew point, wind. Their FUTURE
+    # values are genuinely known at issue time because NCEP publishes them,
+    # which is what makes this an operational forecast rather than a study.
+    available_at_issue: [TA, TD, RW]
+    source: adapter
+
+  # Persistence, not the hour-of-year climatology the simulation half uses.
+  # The issue-time gage reading correlates 0.998 with truth at 24 hours and
+  # still 0.901 at 384, so climatology is a straw man here and skill against
+  # it would be flattery.
+  reference: builtin:persistence
+
+reference:
+  plugin: builtin:hour_of_year_climatology
+  gap_policy: interpolate

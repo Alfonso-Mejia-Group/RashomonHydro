@@ -1,0 +1,78 @@
+# Guntersville water-temperature project
+#
+# The working directory is ~14 GB; the source that actually defines this project
+# is ~8 MB. Almost everything large is either re-derivable (the GFS archive, the
+# consolidated caches, the built dashboard) or an inbound artefact that was never
+# ours to version (the thesis bundle, the original R zip). Those stay out.
+
+# --- re-derivable data -------------------------------------------------------
+# 48k parquet files, ~525 MB, rebuilt by RetrieveGFSForecastData.py and
+# gfs.build(). Losing it costs extraction time, not information.
+#
+# Anchored with a leading slash deliberately: a bare `data/` matches a directory
+# of that name at ANY depth, which silently swallowed dashboard/data/ -- the
+# bench results, which are exactly what we want under version control.
+/data/
+/outputs/
+
+# --- inbound bundles, not project source ------------------------------------
+Thesis/
+Thesis.zip
+GuntersvillePrediction/
+GuntersvillePrediction.zip
+*.docx
+
+# --- generated ---------------------------------------------------------------
+# dist/index.html is a single 4.6 MB file rebuilt by dashboard/build.py from
+# dashboard/src + dashboard/data, both of which ARE tracked.
+dashboard/dist/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# --- runtime -----------------------------------------------------------------
+logs/
+*.log
+*.lock
+*.pid
+
+# --- environments ------------------------------------------------------------
+.venv/
+venv/
+.env
+
+# --- editor / OS -------------------------------------------------------------
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+
+# --- tooling state -----------------------------------------------------------
+.wikillm/
+
+# dashboard/index.html is NOT a file -- it was a stale build committed at
+# initialisation and never rebuilt, 540 KB and two months out of date, while
+# the real one at dashboard/dist/index.html sits ignored. A reader opening the
+# repo found the stale one and had no way to know. Deleted; this stops it
+# coming back.
+/dashboard/index.html
+
+# Python build artefacts. Created by `pip wheel .` / `pip install -e .`
+# in the working tree; never source.
+/build/
+/dist/
+*.egg-info/
+
+# Generated bench payloads and pages for the example manifests. Reproducible
+# from their manifests; the reservoir's bench.json stays tracked because the
+# data behind it cannot be.
+/dashboard/data/building*.json
+/dashboard/data/appliances*.json
+/dashboard/dist/
+
+# Thesis source material and the wikillm knowledge base built from it.
+# Kept locally, not published: these are verbatim snapshots of a working
+# tree and carry absolute paths from the machine they were made on.
+/raw/
+/wiki/
+/schema/

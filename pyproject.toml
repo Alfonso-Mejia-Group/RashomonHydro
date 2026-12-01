@@ -1,0 +1,148 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rashomon-bench"
+version = "0.1.0"
+description = "Goal-directed model selection over a Rashomon set: accuracy, maintainability and interpretability as three axes a user defines."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+keywords = [
+    "model-selection", "rashomon", "interpretability",
+    "time-series", "maintainability", "goal-directed",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Scientific/Engineering",
+]
+
+# Measured, not copied from requirements.txt.
+#
+# requirements.txt pins the whole PROJECT, including what the reservoir
+# example needs, and it has drifted: it lists herbie-data, cfgrib and xarray,
+# none of which any module imports any more. Shipping those as dependencies
+# of the framework would make everyone install a GRIB stack to score a model.
+#
+# These six are what src/rashomon actually imports. Nothing else belongs
+# here, and matplotlib in particular does not -- see [project.optional-dependencies].
+dependencies = [
+    "numpy>=1.24,<3",
+    "pandas>=2.0",
+    "scipy>=1.10",
+    "scikit-learn>=1.3",
+    "pyyaml>=6.0",
+    "jsonschema>=4.0",
+]
+
+[project.optional-dependencies]
+# Only rashomon.report, rashomon.taxonomy_plot and rashomon.figure_style need
+# it, and a user scoring models in a pipeline needs none of the three. A
+# plotting library is a large thing to force on someone who wants a number.
+plots = ["matplotlib>=3.7"]
+
+# What the Guntersville example needs on top of the core. Not installed by
+# default: it is an example, and its data is not redistributable anyway.
+guntersville = ["pyarrow>=14"]
+
+dev = [
+    "pytest>=7",
+    "rashomon-bench[plots]",
+]
+
+[project.scripts]
+# `rashomon <manifest.yaml>` once installed. The module is also runnable
+# in a checkout without installing anything: `python -m rashomon.cli`.
+rashomon = "rashomon.cli:main"
+
+# --------------------------------------------------------------------------- #
+# Extension points
+# --------------------------------------------------------------------------- #
+#
+# These three groups are how a third party adds a metric, a model provider or
+# a data source WITHOUT this project knowing it exists. A plugin package
+# declares, in its own pyproject:
+#
+#     [project.entry-points."rashomon.metrics"]
+#     peak_window_skill = "my_package.metrics:peak_window_skill"
+#
+#     [project.entry-points."rashomon.datasources"]
+#     my_plant = "my_package.sources:PlantSource"
+#
+# and rashomon.registry finds it by name, with no edit here.
+#
+# The entry-point route is the SECOND option and deliberately so. A manifest
+# can also name any "module:Object" import path directly, which needs no
+# packaging at all -- requiring someone to build and install a distribution
+# before they can try their own metric is a barrier out of all proportion to
+# the task. Entry points are for plugins meant to be shared; import paths are
+# for the ninety per cent that are not.
+#
+# Exactly ONE entry is registered below, and only because it is the only
+# example that ships in the wheel.
+#
+# The building and appliances sources are NOT registered here, though they
+# would make a fuller demonstration. They live under framework/, which this
+# project deliberately does not package, so registering them would declare
+# entry points that resolve to nothing once installed -- a dangling entry
+# point fails at the moment a user tries the thing it advertises, with an
+# ImportError naming a module they have never heard of. Better to advertise
+# less than to advertise a module that is not there.
+#
+# Those two remain reachable from a checkout by import path, which is how the
+# example manifests name them in any case.
+
+[project.entry-points."rashomon.datasources"]
+guntersville_taildeck = "guntersville.sources:TaildeckSource"
+
+# rashomon.metrics and rashomon.models are defined groups with no entries of
+# ours. The built-in metrics and model families resolve through registry's
+# `builtin:` table, not through entry points, so these groups exist purely
+# for third parties to fill. An empty group is not a gap: it is the hook.
+
+[project.urls]
+Homepage = "https://github.com/"
+
+# --------------------------------------------------------------------------- #
+# Packaging
+# --------------------------------------------------------------------------- #
+#
+# `rashomon` is the installable framework and the only thing a user of this
+# library needs. `guntersville` is one worked example and ships with it
+# because the entry point above references it and a dangling entry point is
+# worse than none; it is small, and it pulls in nothing heavy.
+#
+# `framework/` -- examples and the verification scripts -- is deliberately
+# NOT packaged. It is repository material: the example manifests reference
+# data that must be fetched or that may not be redistributable at all, and
+# "framework" is far too generic a name to occupy in anyone's site-packages.
+# Running the examples means cloning the repository, which is the honest
+# arrangement for things that are demonstrations rather than library code.
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["rashomon*", "guntersville*"]
+
+[tool.setuptools.package-data]
+# The schema is loaded at runtime by manifest.py via Path(__file__).with_name,
+# so it has to travel inside the wheel. Without this line every manifest load
+# in an installed copy fails on a missing file, and only in an installed copy
+# -- which is the worst place for a difference to appear.
+rashomon = ["manifest.schema.json"]
+
+[tool.pytest.ini_options]
+# `tests` on the path so conftest's helpers import by name from the test
+# modules; `src` is added by conftest itself, so a fresh clone runs the
+# suite without installing anything first.
+testpaths = ["tests"]
+pythonpath = ["tests"]
+addopts = "-q --strict-markers"
+markers = [
+    "needs_data: requires an example's data, which is not committed",
+]
