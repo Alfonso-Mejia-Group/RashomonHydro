@@ -298,10 +298,30 @@ def report_selection_bias(rows: list, label: str) -> None:
     best_on_test = max(scored, key=lambda r: r["holdout_level_skill"])
     sel, held = winner["level_skill"], winner["holdout_level_skill"]
 
+    # The drop is TWO things and reporting it as one overstates selection
+    # bias several-fold. The held-out window is a different, usually harder
+    # stretch of record for every candidate; only the remainder is the
+    # winner's curse. Measured on this bench, the winner's +0.198 drop is
+    # +0.166 window and +0.032 selection -- so attributing all of it to
+    # selection would have been wrong by a factor of six.
+    #
+    # Candidates clipped at zero skill never drop, so they drag the median
+    # toward zero and make the window look easier than it is. The reference
+    # drop is taken over candidates that actually scored.
+    all_sel = np.array([r["level_skill"] for r in scored], dtype="float64")
+    all_hold = np.array([r["holdout_level_skill"] for r in scored], dtype="float64")
+    drops = all_sel - all_hold
+    scoring = all_sel > 0
+    window_drop = float(np.median(drops[scoring] if scoring.sum() >= 10 else drops))
+
     print(f"   selection bias ({label}, level_skill, {len(scored)} candidates)")
     print(f"     winner (chosen on select) : {winner['model_id']}")
     print(f"       select {sel:.4f}  ->  holdout {held:.4f}   "
-          f"optimism {sel - held:+.4f}")
+          f"total drop {sel - held:+.4f}")
+    print(f"         window difficulty (median over scoring candidates) "
+          f"{window_drop:+.4f}")
+    print(f"         selection                                          "
+          f"{(sel - held) - window_drop:+.4f}")
     print(f"     best possible on holdout  : {best_on_test['model_id']}")
     print(f"       holdout {best_on_test['holdout_level_skill']:.4f}   "
           f"cost of honest selection {best_on_test['holdout_level_skill'] - held:+.4f}")
