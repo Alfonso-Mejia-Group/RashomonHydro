@@ -307,16 +307,23 @@ def main() -> int:
                                                       draws=args.draws)
                 entry[part] = np.round(pred, args.round).tolist()[::k]
                 if hasattr(model, "predict_sd"):
-                    # include_noise=False deliberately. The True branch adds
-                    # `self.var`, the GP's REGULARISATION parameter, as if it
-                    # were the observation noise variance -- at v=10 that is
-                    # about 700x the actual residual variance and yields a
-                    # predictive sd near 20 degC on a 0.74 degC RMSE, covering
-                    # 100% of observations. The latent band is what scoring.py
-                    # feeds to CRPS, so plotting it keeps the picture and the
-                    # score describing the same quantity.
+                    # include_noise=True: the PREDICTIVE band, which is the
+                    # one a reader looking at a shaded region around a line is
+                    # reading -- "the observation should fall in here".
+                    #
+                    # This drew the LATENT band until the GP's noise was
+                    # fitted, because the predictive one was unusable: the True
+                    # branch added `self.var`, the GP's REGULARISATION
+                    # parameter, as if it were the observation noise variance,
+                    # giving a predictive sd near 20 degC on a 0.74 degC RMSE.
+                    # Drawing the latent band avoided that, at the cost of
+                    # showing a band narrower than the errors and letting it be
+                    # read as a 95% predictive interval. Now that the amplitude
+                    # is fitted the honest band is also the drawable one, and
+                    # it is what scoring.py feeds to CRPS -- picture and score
+                    # describing the same quantity, which was always the point.
                     sd = np.asarray(
-                        model.predict_sd(f[part][cols], include_noise=False),
+                        model.predict_sd(f[part][cols], include_noise=True),
                         dtype="float64")
                     entry[part + "_sd"] = np.round(sd, args.round).tolist()[::k]
                     # Measured coverage, so the band is never read as nominal.

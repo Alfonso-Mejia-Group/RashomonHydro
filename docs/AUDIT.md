@@ -200,18 +200,39 @@ identifies the code only if the working tree matched it.
    GPR noise grid it runs 0.276 (band covers 26%) to 0.996 (95%), so a
    manifest can rank on it.
 
-   Two things found in the process. The band the simulation panel DRAWS is
-   the latent one, so that is what the metric measures -- a calibration
-   figure computed on a band nobody sees says nothing about the picture in
-   front of the reader. And the PREDICTIVE band on these models is
-   unusable: its sd runs from 2.1 to 65.5 degC against a mean absolute
-   error near 0.6 and an observed spread of 7.3, so it is 3x to 115x wider
-   than the errors it describes. `v` is a prior variance being used as
-   though it were a fitted noise estimate. That is a modelling defect in
-   the GPR candidates, not a framework one, and it is why every candidate
-   scored identically when the metric first measured that band.
-3. **`coverage` is overloaded** across the two halves.
-4. **Simulation `vs_leader` is computed but not yet in the published
+   Two things found in the process. The band the simulation panel DREW was
+   the latent one, so that is what the metric measured. And the PREDICTIVE
+   band was unusable: its sd ran from 2.1 to 65.5 degC against a mean
+   absolute error near 0.6 and an observed spread of 7.3, so it was 3x to
+   115x wider than the errors it described, and every candidate scored
+   identically when the metric first measured it.
+3. ~~The GP's predictive band is unusable.~~ **Fixed.** `var` was never the
+   noise variance; it is the RATIO of noise to prior amplitude, and the
+   amplitude was pinned at 1 and never fitted. Pointing the metric at the
+   latent band had treated the symptom -- a latent band describes the mean
+   function and never made a 95% claim about an observation, so measuring
+   its coverage marked honest models down.
+
+   The amplitude is now fitted by marginal likelihood and calibrated on
+   held-out training rows. **The posterior mean does not depend on the
+   amplitude**, so this moved no prediction, no point metric and no R
+   parity -- verified bitwise, and all 96 parity checks still pass -- and
+   moved every variance, which was the defect. `interval_calibration` on
+   the predictive band now reads 0.87 / 0.66 / 0.37 across the published
+   noise grid, where it read 0.947 for everything.
+
+   The measurement that settled it is worth keeping. By COVERAGE alone the
+   broken band scored 100%: five points from nominal, and the best of the
+   three options. CRPS and the log score both ranked it last. Coverage
+   punishes only the narrow failure, so it is not a calibration metric on
+   its own -- which is what made this defect survive an audit that was
+   already looking at calibration.
+
+   It is a partial fix and the tests say so. 82.1% coverage is still short
+   of 95%, because the held-out window is 2.21x harder than the training
+   record and no block of the training period contains that information.
+4. **`coverage` is overloaded** across the two halves.
+5. **Simulation `vs_leader` is computed but not yet in the published
    `bench.json`** — script 11 needs a re-run to carry it.
 
 ## A note on the audit itself

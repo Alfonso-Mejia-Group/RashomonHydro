@@ -142,7 +142,17 @@ def crps_skill(model, X, obs, ref) -> float:
     if not hasattr(model, "predict_sd"):
         return np.nan
     mu = model.predict(X)
-    sd = model.predict_sd(X, include_noise=False)
+    # The PREDICTIVE band. CRPS scores a distribution against an OBSERVATION,
+    # so the distribution has to be the one for an observation -- latent sd
+    # describes the mean function and omits the noise the observation actually
+    # contains, which makes every model look overconfident by the same amount
+    # and rewards whichever is most overconfident.
+    #
+    # This read the latent band until the GP's noise was fitted, because the
+    # predictive one was unusable: `var` was a regularisation constant being
+    # added as though it were an observation-noise variance. See
+    # GaussprLinear.amplitude.
+    sd = model.predict_sd(X, include_noise=True)
     crps_m = gm.crps_gaussian(mu, sd, obs)
     # Baseline distribution: the reference mean with the training residual spread.
     ref_sd = np.full(len(obs), float(np.nanstd(np.asarray(obs) - np.asarray(ref))))
@@ -453,7 +463,7 @@ def skill_floor(train: pd.DataFrame, test: pd.DataFrame, target: str,
 
 
 def interval_calibration(model, X, obs, ref=None, nominal: float = 0.95,
-                         include_noise: bool = False) -> float:
+                         include_noise: bool = True) -> float:
     """Does the model's stated uncertainty match its actual errors?
 
     A predictive interval is a claim with a frequency attached: a 95% band
@@ -472,20 +482,28 @@ def interval_calibration(model, X, obs, ref=None, nominal: float = 0.95,
     interval that covers everything has told the reader nothing, and is a
     different failure from one that covers half, not a lesser one.
 
-    MEASURE THE BAND YOU DRAW. `include_noise` defaults False because the
-    simulation panel draws the LATENT band, and a calibration figure
-    computed on a band nobody sees tells a reader nothing about the picture
-    in front of them. The forecast panel draws the predictive band and
-    passes True.
+    MEASURE THE BAND THAT MAKES THE CLAIM. `include_noise` defaults True.
+    A 95% band is a statement about where the next OBSERVATION falls, and
+    only the predictive band makes it. The latent band describes the mean
+    function: with a few thousand training rows it is narrow by
+    construction and is not meant to contain observations at all, so
+    scoring its coverage against a nominal 95% asks it for something it
+    never claimed and marks every honest model down.
 
-    Getting this wrong makes the metric useless rather than wrong, which is
-    harder to notice. Measured on this record with include_noise=True, every
-    GPR candidate scored 0.947 regardless of its noise parameter, because
-    the predictive band covers 100% of observations at every setting -- its
-    sd runs from 2.1 to 65.5 degC against a mean absolute error near 0.6 and
-    an observed spread of 7.3, so it is between 3x and 115x wider than the
-    errors it is meant to describe. A metric that cannot separate a band
-    covering 26% from one covering 95% is not measuring calibration.
+    This defaulted False for a while, and the reason is worth keeping. The
+    predictive band was unusable -- `GaussprLinear` added `var`, a
+    regularisation constant, as though it were an observation-noise
+    variance, giving an sd of 2.1 to 65.5 degC against a mean absolute
+    error near 0.6. It covered 100% of observations at every setting, so
+    every GPR candidate scored 0.947 and the metric separated nothing. The
+    response then was to measure the band the panel drew instead, which
+    made the metric discriminate again by pointing it at a quantity that
+    was never a 95% claim.
+
+    That treated the symptom. The cause was the model, and it is fixed:
+    the GP amplitude is now fitted rather than pinned at 1, so the
+    predictive band means what it says and separates candidates on this
+    record 0.87 / 0.66 / 0.37 across the published noise grid.
     """
     sd_fn = getattr(model, "predict_sd", None)
     if sd_fn is None:
@@ -527,11 +545,11 @@ interval_calibration.kind = "model"
 
 
 def measured_coverage(model, X, obs, nominal: float = 0.95,
-                      include_noise: bool = False) -> float:
+                      include_noise: bool = True) -> float:
     """The raw fraction covered, for reporting beside the score.
 
-    Defaults to the latent band for the same reason as
-    `interval_calibration`: it is the one the simulation panel draws.
+    Defaults to the predictive band for the same reason as
+    `interval_calibration`: it is the band that makes a 95% claim.
     """
     sd_fn = getattr(model, "predict_sd", None)
     if sd_fn is None:

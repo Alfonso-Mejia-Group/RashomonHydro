@@ -14,7 +14,16 @@ from rashomon import scoring as sc
 
 
 class FakeGP:
-    """A model whose uncertainty we control exactly."""
+    """A model whose uncertainty we control exactly.
+
+    ``sd`` is the PREDICTIVE standard deviation -- the band that carries the
+    95% claim about where an observation falls. The latent band is narrower,
+    as a real GP's is: it describes the mean function rather than an
+    observation, and on a long record it shrinks toward zero while the
+    predictive band settles at the noise level and stays there.
+    """
+
+    LATENT_FRACTION = 0.25
 
     def __init__(self, sd: float, bias: float = 0.0):
         self._sd, self._bias = sd, bias
@@ -22,11 +31,10 @@ class FakeGP:
     def predict(self, X):
         return np.asarray(X, dtype="float64").ravel() + self._bias
 
-    def predict_sd(self, X, include_noise: bool = False):
+    def predict_sd(self, X, include_noise: bool = True):
         n = len(np.asarray(X, dtype="float64").ravel())
-        # The "predictive" band is deliberately far wider, as the real GP's
-        # is: this is what made a calibration metric computed on it useless.
-        return np.full(n, self._sd * (20.0 if include_noise else 1.0))
+        scale = 1.0 if include_noise else self.LATENT_FRACTION
+        return np.full(n, self._sd * scale)
 
 
 @pytest.fixture
@@ -60,28 +68,36 @@ def test_an_over_wide_band_is_penalised_too(data):
 
 
 def test_the_metric_separates_bands_that_differ(data):
-    """REGRESSION. The first version measured the PREDICTIVE band, which on
-    the real models covers 100% at every noise setting, so every candidate
-    scored 0.947 and nothing was distinguished. A metric that cannot
-    separate a band covering 26% from one covering 95% is not measuring
-    calibration."""
+    """REGRESSION. The first version scored every GPR candidate 0.947
+    regardless of its noise setting, because the predictive band it measured
+    covered 100% of observations at all of them -- the GP was adding its
+    REGULARISATION constant as though it were an observation-noise variance.
+    A metric that cannot separate a band covering 26% from one covering 95%
+    is not measuring calibration. The model is fixed now, and this guards the
+    property the fix was for."""
     X, y = data
     scores = [sc.interval_calibration(FakeGP(s), X, y) for s in (0.3, 0.6, 1.0)]
     assert scores[0] < scores[1] < scores[2], scores
     assert scores[2] - scores[0] > 0.3, "barely separated"
 
 
-def test_it_measures_the_band_that_is_drawn(data):
-    """include_noise defaults False because the simulation panel draws the
-    latent band. A calibration figure computed on a band nobody sees tells a
-    reader nothing about the picture in front of them."""
+def test_it_measures_the_band_that_makes_the_claim(data):
+    """A 95% band is a statement about where the next OBSERVATION falls, and
+    only the predictive band makes it.
+
+    The latent band describes the mean function. Scoring its coverage against
+    a nominal 95% asks it for something it never claimed, and marks an honest
+    model down for being right about a different quantity -- here a correctly
+    calibrated model is scored as though it covered 47%.
+    """
     X, y = data
     latent = sc.measured_coverage(FakeGP(1.0), X, y, include_noise=False)
     predictive = sc.measured_coverage(FakeGP(1.0), X, y, include_noise=True)
-    assert latent == pytest.approx(0.95, abs=0.02)
-    assert predictive == pytest.approx(1.0, abs=1e-6)
-    # The default must be the latent one.
-    assert sc.measured_coverage(FakeGP(1.0), X, y) == latent
+    assert predictive == pytest.approx(0.95, abs=0.02)
+    assert latent < 0.6, latent
+    # The default must be the predictive one.
+    assert sc.measured_coverage(FakeGP(1.0), X, y) == predictive
+    assert sc.interval_calibration(FakeGP(1.0), X, y) > 0.95
 
 
 def test_a_model_without_a_distribution_returns_nan(data):

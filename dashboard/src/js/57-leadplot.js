@@ -313,9 +313,13 @@
         }
         if (n) label += "  RMSE " + Math.sqrt(se / n).toFixed(3) + " on this forecast";
         if (B.state.out === "probabilistic") {
-          // The MEASURED share of observations the band caught, never a nominal
-          // 95%: the GP's latent posterior has run far wider than its own error
-          // on this data, and a band labelled 95% would be read as calibrated.
+          // The MEASURED share of observations the band caught, never a
+          // nominal 95%. The GP's noise is fitted now, so the band is no
+          // longer wildly wider than its own errors -- but fitted is not
+          // calibrated: it is estimated on the training record, and a
+          // deployment window harder than that record will be under-covered
+          // with nothing in the model able to see it coming. A label reading
+          // "95%" would assert exactly what has not been established.
           const cov = c.row.c[(win === "holdout" ? "holdout_" : "") + "cover95"];
           label += t.sd
             ? (cov == null ? "  · band shown"

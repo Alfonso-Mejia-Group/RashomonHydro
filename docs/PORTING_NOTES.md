@@ -1392,6 +1392,71 @@ The dashboard plots the **latent** band, the same quantity CRPS is computed
 from, and labels each trace with its measured coverage -- so the band is never
 read as a nominal 95%.
 
+### 19.3 Fixed: the amplitude is fitted (2026-12-01)
+
+The diagnosis above was right about the symptom and one level short of the
+cause. `var` is not the noise variance; it is the RATIO of noise to prior
+amplitude. For `k(x, x') = a <x, x'>` with noise `a*v` the model carries two
+scales, and the code carried only `v`, pinning `a = 1` and never fitting it.
+
+That matters because of how the two enter:
+
+    posterior mean      K (K + vI)^-1 ys                 ratio only
+    latent variance     a [k** - k*(K + vI)^-1 k*]       scales with a
+    predictive variance a [latent_unit + v]              scales with a
+
+**The mean does not depend on `a` at all.** So fitting it changes no
+prediction, no RMSE, no skill score and no R parity -- verified bitwise, not
+approximately, over amplitudes from 0.001 to "ml" -- and changes every
+variance, which was the defect. All 96 parity checks against the saved R
+metrics still pass, at a maximum absolute difference of 8.05e-07.
+
+`a` is fitted by maximum marginal likelihood, which has a closed form once the
+amplitude is profiled out (`a = ys'(K + vI)^-1 ys / n`), costing O(p) per
+evaluation via Woodbury and Sylvester however long the record is. `var="ml"`
+fits the ratio too, by a bounded 1-D search on log v.
+
+**The ML amplitude is right about the window it saw and optimistic about any
+other.** On `manual_selection` it predicts a noise sd of 0.2755 degC against an
+actual training residual sd of 0.2701 and covers 96.2% of a nominal 95% band --
+correct to three digits in sample -- and 78.0% on the test window, which is
+2.21x harder. So the default is `amplitude="split"`: the mean is fitted on a
+leading block, the amplitude matched to squared residuals on a trailing block
+it never saw (with `cal_gap` rows dropped between, because centred moving
+averages put information on both sides of any cut), and the mean refitted on
+everything. Only the variance scale comes from held-out rows.
+
+Scored on the held-out window:
+
+    amplitude      pred sd   coverage     CRPS   log score
+    1.0 (was)        3.104     100.0%   0.7730      2.0711
+    "ml"             0.284      78.0%   0.3196      2.0051
+    "split"          0.324      82.1%   0.3155      1.5985
+
+Note what COVERAGE alone says. The broken band scores 100%, five points from
+nominal and apparently the best of the three. A band five times wider than the
+errors covers everything. Both proper scoring rules rank it last, and at
+`var=10` its CRPS is 2.2892 against 0.3979. **Coverage is not a calibration
+metric on its own**; it punishes only the narrow failure.
+
+Split calibration does not make the band correct, and should not be read as
+doing so -- 82.1% is still short of 95%. It removes ESTIMATION optimism. It
+cannot remove the optimism of a deployment window noisier than anything in the
+record, because no block of the training period contains that information.
+`tests/test_gp_noise.py` asserts that limit, so the fix is not read as more
+than it is.
+
+Consequently `include_noise` now defaults **True** in `crps_skill`,
+`interval_calibration` and `measured_coverage`, and script 13 draws the
+predictive band. Each had chosen the latent band because the predictive one
+was unusable; a latent band is uncertainty about the mean function and never
+made a 95% claim about an observation, so scoring its coverage marked honest
+models down. On the published noise grid `interval_calibration` now reads
+0.87 / 0.66 / 0.37 where it read 0.947 for every candidate.
+
+Pass `amplitude=1.0` for the original R standard deviation. The mean needs no
+such escape hatch, because it never moved.
+
 ## 20. The gaps in the held-out record (2026-09-23)
 
 Prompted by a question about missing data in the held-out simulation plot, and
