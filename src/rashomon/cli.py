@@ -603,7 +603,11 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
                 resid, best,
                 draws=int(boot.get("draws", 2000)),
                 seed=int(boot.get("seed", 0)))
-            df["vs_leader"] = df["model_id"].map(verdicts)
+            # Translated to the page's key names. Setting the raw dict here
+            # put `lo`/`hi` where the page reads `ci_lo`/`ci_hi`, so the chip
+            # rendered and its tooltip read "95% CI [undefined, undefined]".
+            df["vs_leader"] = df["model_id"].map(
+                unc.for_page(verdicts, unit="hours"))
             print(f"\n  leader (best holdout accuracy): {best}")
             print(f"  {unc.summarise(verdicts)}")
 

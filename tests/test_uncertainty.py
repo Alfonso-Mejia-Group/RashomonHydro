@@ -169,3 +169,34 @@ def test_a_verdict_reports_how_much_evidence_it_rests_on():
     assert got["block"] > 1, "a block of 1 would be an iid bootstrap"
     assert got["n_eff"] == pytest.approx(got["n_paired"] / got["block"], rel=0.02)
     assert got["n_eff"] < got["n_paired"], "autocorrelation must cost something"
+
+
+def test_the_page_shape_uses_the_keys_the_page_reads():
+    """REGRESSION. `leader_verdicts` returns lo/hi/n_eff; the dashboard reads
+    ci_lo/ci_hi/effective_n. Both spellings were live at once -- the forecast
+    script translated, the manifest runner wrote the raw dict -- so an example
+    bench carried verdicts whose tooltip read "95% CI [undefined, undefined]".
+
+    The chip still rendered, which is why it lasted: the verdict was right and
+    only its explanation was missing, so nothing looked broken without
+    hovering.
+    """
+    t, e = _resid(seed=0)
+    _, other = _resid(seed=31, scale=1.4)
+    raw = unc.leader_verdicts({"lead": (t, e), "other": (t, other),
+                               "tiny": (t[:5], e[:5])}, "lead", draws=300)
+    page = unc.for_page(raw, unit="hours")
+
+    assert page["lead"] == {"is_leader": True}
+    assert page["tiny"] is None, "no trace, no verdict -- not an empty dict"
+    got = page["other"]
+    for key in ("ci_lo", "ci_hi", "effective_n", "unit", "distinguishable",
+                "delta_vs_leader", "n_paired", "block_rows"):
+        assert key in got, f"page shape omits {key}"
+    assert got["unit"] == "hours"
+    # The values must survive the rename, not merely the keys.
+    assert got["ci_lo"] == raw["other"]["lo"]
+    assert got["ci_hi"] == raw["other"]["hi"]
+    assert got["effective_n"] == raw["other"]["n_eff"]
+    # And no raw spelling may leak through, or the two drift apart again.
+    assert not {"lo", "hi", "n_eff"} & set(got)

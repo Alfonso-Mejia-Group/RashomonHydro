@@ -116,24 +116,16 @@ def main() -> int:
     leader = min(rmse, key=rmse.get)
     verdicts = unc.leader_verdicts(resid, leader, draws=DRAWS, seed=SEED)
 
+    # One translation to the page's key names, shared with the manifest
+    # runner, so the two producers of this field cannot drift apart.
+    shaped = unc.for_page(verdicts, unit="hours")
+
     written = 0
     for c in cands:
-        v = verdicts.get(c["model_id"])
+        v = shaped.get(c["model_id"])
         if v is None:
             continue
-        if v.get("is_leader"):
-            c["vs_leader"] = {"is_leader": True}
-        else:
-            # Key names match the forecast half so the page needs no special
-            # case; `unit` is what differs, and the page reads it rather than
-            # assuming the forecast's origins.
-            c["vs_leader"] = {
-                "delta_vs_leader": v["delta_vs_leader"],
-                "ci_lo": v["lo"], "ci_hi": v["hi"],
-                "distinguishable": v["distinguishable"],
-                "n_paired": v["n_paired"], "block_rows": v["block"],
-                "effective_n": v["n_eff"], "unit": "hours",
-            }
+        c["vs_leader"] = v
         written += 1
 
     bench.setdefault("uses", {}).setdefault("simulation", {})["leader_id"] = leader

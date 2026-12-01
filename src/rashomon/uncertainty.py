@@ -165,6 +165,41 @@ def leader_verdicts(residuals: dict, leader_id: str, draws: int = 2000,
     return out
 
 
+def for_page(verdicts: dict, unit: str = "hours") -> dict:
+    """Rename a verdict to the keys the dashboard reads.
+
+    The page wants `ci_lo`/`ci_hi`/`effective_n`; `leader_verdicts` returns
+    `lo`/`hi`/`n_eff`. Both spellings were in the tree at once -- the forecast
+    script translated, the manifest runner did not -- so an example bench
+    carried verdicts whose tooltip read "95% CI [undefined, undefined],
+    effective n ~ undefined". The chip still appeared, which is why it
+    survived: the failure was in the explanation, not the verdict, and a
+    reader who did not hover saw nothing wrong.
+
+    One translation, used by both producers, so the two cannot drift again.
+
+    `unit` names what was resampled. The forecast half resamples whole
+    ORIGINS and the simulation half pairs HOURS; "effective n ~ 85" is a very
+    different claim between them, so the page is told which it is rather than
+    assuming.
+    """
+    out: dict = {}
+    for mid, v in verdicts.items():
+        if not v:
+            out[mid] = None
+        elif v.get("is_leader"):
+            out[mid] = {"is_leader": True}
+        else:
+            out[mid] = {
+                "delta_vs_leader": v["delta_vs_leader"],
+                "ci_lo": v["lo"], "ci_hi": v["hi"],
+                "distinguishable": v["distinguishable"],
+                "n_paired": v["n_paired"], "block_rows": v["block"],
+                "effective_n": v["n_eff"], "unit": unit,
+            }
+    return out
+
+
 def summarise(verdicts: dict) -> str:
     """One line for a console, because a count nobody prints is a count
     nobody acts on."""
