@@ -23,6 +23,9 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
+# src/ on the path so this runs on a checkout without an install, like the
+# verification scripts beside it.
+sys.path.insert(0, str(ROOT / "src"))
 DEFAULT = ROOT / "dashboard" / "data" / "bench.json"
 
 
@@ -103,16 +106,49 @@ def distinguishability(series_path: Path) -> None:
     best = rows[0]
     overlap = [r for r in rows if r[2] <= best[3]]
 
+    # Overlap is the blunt instrument and is reported only to show the gap.
+    # Two models scored on the same hours share most of what makes an hour
+    # hard; asking whether their MARGINAL intervals overlap throws that away
+    # and calls far too many pairs tied. On this project's own record it
+    # says 78% where the paired test says 52% -- a 26-point overstatement,
+    # and the sort of number that would have gone into a paper.
     print(f"  {len(rows)} candidates carry a holdout interval")
     if best[4] and best[5]:
         print(f"     effective sample size: n={best[4]:,} -> n_eff={best[5]} "
               f"(acf1={best[6]}), a {best[4] / best[5]:.0f}x reduction")
     print(f"     best RMSE {best[1]:.3f}  CI [{best[2]:.3f}, {best[3]:.3f}]")
-    print(f"     overlapping that interval: {len(overlap)} of {len(rows)} "
-          f"({len(overlap) / len(rows):.0%})")
-    print(f"     -> {len(overlap) / len(rows):.0%} of these candidates are "
-          f"NOT separable from the leader by this evidence")
+    print(f"     marginal-interval overlap: {len(overlap)} of {len(rows)} "
+          f"({len(overlap) / len(rows):.0%})  [blunt; see below]")
+    _paired(series_path)
 
+
+
+def _paired(series_path: Path) -> None:
+    """The sharp test: difference each candidate against the leader first."""
+    import numpy as np
+    from rashomon import uncertainty as unc
+
+    s = json.loads(series_path.read_text(encoding="utf8"))
+    frames = s.get("frames") or {}
+    ent = (s.get("series") or {}).get("simulation") or {}
+    resid = {}
+    for e in ent.values():
+        w = (frames.get(e.get("frame")) or {}).get("holdout") or {}
+        t, obs, pred = w.get("t"), w.get("obs"), e.get("holdout")
+        if not t or not pred or len(pred) != len(t):
+            continue
+        o = np.array([np.nan if v is None else v for v in obs], dtype="float64")
+        pr = np.array([np.nan if v is None else v for v in pred], dtype="float64")
+        m = np.isfinite(o) & np.isfinite(pr)
+        if m.sum() < 100:
+            continue
+        resid[e["model_id"]] = (np.asarray(t, dtype="int64")[m], pr[m] - o[m])
+    if len(resid) < 5:
+        return
+    rmse = {k: float(np.sqrt((v[1] ** 2).mean())) for k, v in resid.items()}
+    leader = min(rmse, key=rmse.get)
+    v = unc.leader_verdicts(resid, leader, draws=2000, seed=0)
+    print(f"     PAIRED: {unc.summarise(v)}")
 
 def coverage(payload) -> None:
     """Which halves of the bench report uncertainty at all."""

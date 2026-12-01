@@ -566,7 +566,16 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
     if resid and "holdout_level_skill" in df.columns:
         best = df.loc[df["holdout_level_skill"].idxmax(), "model_id"]             if df["holdout_level_skill"].notna().any() else None
         if best in resid:
-            verdicts = unc.leader_verdicts(resid, best, draws=2000, seed=0)
+            # From the manifest, not from a constant here. draws/unit/seed
+            # were declared in every example and read by nothing: a user
+            # setting draws to 10,000 believed they had done something and
+            # had not. Inert configuration is worse than absent, because it
+            # looks like a control.
+            boot = (man.evaluation or {}).get("bootstrap") or {}
+            verdicts = unc.leader_verdicts(
+                resid, best,
+                draws=int(boot.get("draws", 2000)),
+                seed=int(boot.get("seed", 0)))
             df["vs_leader"] = df["model_id"].map(verdicts)
             print(f"\n  leader (best holdout accuracy): {best}")
             print(f"  {unc.summarise(verdicts)}")

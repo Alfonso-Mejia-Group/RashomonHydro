@@ -275,7 +275,7 @@
         "origin_block"
        ],
        "default": "auto",
-       "description": "Never independent rows. Residual autocorrelation here is 0.94-0.97, which would make intervals about nine times too narrow."
+       "description": "Resampling unit. 'auto' picks whole ORIGINS for a forecast -- consecutive forecasts six hours apart over a 384-hour horizon overlap almost completely, so resampling their rows would treat one forecast as hundreds of independent observations -- and moving blocks of rows otherwise. Both keep the serial correlation that an ordinary bootstrap assumes away."
       },
       "seed": {
        "type": "integer",
