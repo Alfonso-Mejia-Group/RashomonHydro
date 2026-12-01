@@ -194,7 +194,22 @@ identifies the code only if the working tree matched it.
    footnote that names the reference. All three example benches measure a
    floor of exactly **0.000** -- every reference beats both a constant and
    persistence, so no published skill number is inflated.
-2. **Interval calibration varies 46%–100%** and only the median is visible.
+2. ~~Interval calibration varies 46%-100%.~~ **Measurable now.**
+   `builtin:interval_calibration` scores how closely a band's measured
+   coverage matches its nominal level, penalising both directions. On the
+   GPR noise grid it runs 0.276 (band covers 26%) to 0.996 (95%), so a
+   manifest can rank on it.
+
+   Two things found in the process. The band the simulation panel DRAWS is
+   the latent one, so that is what the metric measures -- a calibration
+   figure computed on a band nobody sees says nothing about the picture in
+   front of the reader. And the PREDICTIVE band on these models is
+   unusable: its sd runs from 2.1 to 65.5 degC against a mean absolute
+   error near 0.6 and an observed spread of 7.3, so it is 3x to 115x wider
+   than the errors it describes. `v` is a prior variance being used as
+   though it were a fitted noise estimate. That is a modelling defect in
+   the GPR candidates, not a framework one, and it is why every candidate
+   scored identically when the metric first measured that band.
 3. **`coverage` is overloaded** across the two halves.
 4. **Simulation `vs_leader` is computed but not yet in the published
    `bench.json`** — script 11 needs a re-run to carry it.

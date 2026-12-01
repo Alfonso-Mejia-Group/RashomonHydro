@@ -317,6 +317,11 @@ def score_candidate(model, model_factory, train, test, cols, target,
         "shape_skill": shape_skill(pred, yte, ref_te),
         "tail_skill": tail_skill(pred, yte, ref_te),
         "crps_skill": crps_skill(model, Xte, yte, ref_te),
+        # Honesty of the stated uncertainty, kept separate from CRPS:
+        # CRPS mixes calibration with sharpness, so a model can trade a
+        # dishonest interval for a tight one and come out level.
+        "interval_calibration": interval_calibration(model, Xte, yte, ref_te),
+        "measured_coverage": measured_coverage(model, Xte, yte),
         # maintainability
         "drift_robustness": drift_robustness(model_factory, train, test, cols,
                                              target, date_col),
@@ -445,3 +450,105 @@ def skill_floor(train: pd.DataFrame, test: pd.DataFrame, target: str,
         # anything above that is not a reference, it is a handicap.
         "verdict": "ok" if floor <= 0.05 else "weak",
     }
+
+
+def interval_calibration(model, X, obs, ref=None, nominal: float = 0.95,
+                         include_noise: bool = False) -> float:
+    """Does the model's stated uncertainty match its actual errors?
+
+    A predictive interval is a claim with a frequency attached: a 95% band
+    should contain the observation 95% of the time. Measured on this
+    project's own bench, candidate bands cover anywhere from 46% to 100% of
+    the held-out window -- the first is overconfident by roughly a factor of
+    two, the second is so wide it excludes nothing, and both sit in the same
+    ranking as a well-calibrated model with no way to tell them apart.
+
+    CRPS penalises miscalibration, but it mixes it with sharpness into one
+    number, so a model can trade a dishonest interval for a tight one and
+    come out level. This measures only the honesty.
+
+    Returns 1 at perfect calibration, falling linearly to 0 as measured
+    coverage departs from nominal. Both directions are penalised: an
+    interval that covers everything has told the reader nothing, and is a
+    different failure from one that covers half, not a lesser one.
+
+    MEASURE THE BAND YOU DRAW. `include_noise` defaults False because the
+    simulation panel draws the LATENT band, and a calibration figure
+    computed on a band nobody sees tells a reader nothing about the picture
+    in front of them. The forecast panel draws the predictive band and
+    passes True.
+
+    Getting this wrong makes the metric useless rather than wrong, which is
+    harder to notice. Measured on this record with include_noise=True, every
+    GPR candidate scored 0.947 regardless of its noise parameter, because
+    the predictive band covers 100% of observations at every setting -- its
+    sd runs from 2.1 to 65.5 degC against a mean absolute error near 0.6 and
+    an observed spread of 7.3, so it is between 3x and 115x wider than the
+    errors it is meant to describe. A metric that cannot separate a band
+    covering 26% from one covering 95% is not measuring calibration.
+    """
+    sd_fn = getattr(model, "predict_sd", None)
+    if sd_fn is None:
+        return float("nan")
+    try:
+        try:
+            sd = sd_fn(X, include_noise=include_noise)
+        except TypeError:
+            sd = sd_fn(X)
+    except Exception:                                    # noqa: BLE001
+        return float("nan")
+    if sd is None:
+        return float("nan")
+
+    sd = np.asarray(sd, dtype="float64")
+    mu = np.asarray(model.predict(X), dtype="float64")
+    y = np.asarray(obs, dtype="float64")
+    m = np.isfinite(sd) & np.isfinite(mu) & np.isfinite(y) & (sd > 0)
+    if m.sum() < 30:
+        return float("nan")
+
+    z = 1.959963984540054                      # two-sided 95%
+    if abs(nominal - 0.95) > 1e-9:
+        from scipy.stats import norm as _norm
+        z = float(_norm.ppf(0.5 + nominal / 2.0))
+    hit = np.abs(y[m] - mu[m]) <= z * sd[m]
+    covered = float(hit.mean())
+
+    # Linear in the coverage error, normalised by the larger distance to an
+    # endpoint so the two directions are comparable: at nominal 0.95 there
+    # is 0.95 of room below and 0.05 above, and dividing by a single
+    # constant would make over-wide intervals look catastrophic and
+    # overconfident ones look mild.
+    room = max(nominal, 1.0 - nominal)
+    return float(np.clip(1.0 - abs(covered - nominal) / room, 0.0, 1.0))
+
+
+interval_calibration.kind = "model"
+
+
+def measured_coverage(model, X, obs, nominal: float = 0.95,
+                      include_noise: bool = False) -> float:
+    """The raw fraction covered, for reporting beside the score.
+
+    Defaults to the latent band for the same reason as
+    `interval_calibration`: it is the one the simulation panel draws.
+    """
+    sd_fn = getattr(model, "predict_sd", None)
+    if sd_fn is None:
+        return float("nan")
+    try:
+        try:
+            sd = sd_fn(X, include_noise=include_noise)
+        except TypeError:
+            sd = sd_fn(X)
+    except Exception:                                    # noqa: BLE001
+        return float("nan")
+    if sd is None:
+        return float("nan")
+    sd = np.asarray(sd, dtype="float64")
+    mu = np.asarray(model.predict(X), dtype="float64")
+    y = np.asarray(obs, dtype="float64")
+    m = np.isfinite(sd) & np.isfinite(mu) & np.isfinite(y) & (sd > 0)
+    if m.sum() < 30:
+        return float("nan")
+    return float((np.abs(y[m] - mu[m]) <= 1.959963984540054 * sd[m]).mean())

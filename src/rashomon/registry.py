@@ -39,6 +39,11 @@ _BUILTIN_METRICS: dict[str, dict[str, Any]] = {
     "shape_skill": {
         "kind": "prediction", "impl": "rashomon.scoring:shape_skill",
         "doc": "Peak timing and magnitude agreement over rolling windows."},
+    "interval_calibration": {
+        "kind": "model", "impl": "rashomon.scoring:interval_calibration",
+        "doc": "Does the stated uncertainty match the actual errors? 1 at "
+               "nominal coverage, falling as the band covers too little or "
+               "too much. Probabilistic models only."},
     "crps_skill": {
         "kind": "prediction", "impl": "rashomon.scoring:crps_skill",
         "doc": "CRPS against the reference; probabilistic models only."},
