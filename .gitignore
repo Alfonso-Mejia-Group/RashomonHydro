@@ -69,3 +69,9 @@ desktop.ini
 /dashboard/data/building*.json
 /dashboard/data/appliances*.json
 /dashboard/dist/
+
+# Thesis source material and the wikillm knowledge base built from it.
+# Kept locally, not published: these are verbatim snapshots of a working
+# tree and carry absolute paths from the machine they were made on.
+/raw/
+/wiki/
