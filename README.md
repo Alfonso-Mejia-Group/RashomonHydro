@@ -150,6 +150,18 @@ is what its manifest calls them.
 Charts export as vector SVG, with fonts embedded and text left as text, for
 figures that go in a paper.
 
+## Has it been audited?
+
+Yes, adversarially, and the findings are written down in
+[docs/AUDIT.md](docs/AUDIT.md) along with what remains open. No leak was
+found; the two real defects were both the same mistake, a plausible number
+standing in for a missing one, and both are fixed.
+
+Half the candidates on the reference bench are **statistically
+indistinguishable** from the leader once autocorrelation is accounted for
+(4,501 rows carry about 85 independent observations). That is the project's
+own premise, measured.
+
 ## Checking it
 
 ```

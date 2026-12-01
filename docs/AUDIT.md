@@ -1,0 +1,206 @@
+# Red-team audit
+
+An adversarial pass over the framework: leakage, selection validity,
+statistical validity, metric soundness, Rashomon construction and
+reproducibility. Every number below was measured on the real 416-candidate
+bench or on a probe designed to break something, and every one is
+reproducible:
+
+```
+python framework/audit_selection.py     # selection and separability
+python -m pytest tests/test_leakage.py  # the probes
+python -m pytest tests/test_determinism.py
+```
+
+The headline: **no leak was found, the statistics are sound, and the two
+real defects were both the same mistake** — a plausible number standing in
+for a missing one.
+
+---
+
+## 1. Leakage — nothing found
+
+Scalers fit inside pipelines on training rows only. The target is never
+moving-averaged into a feature (`MA_SOURCE_COLS` is four predictors and
+excludes `TW`). Forecast history stops strictly before each origin. A
+forecast frame carries no future inputs unless the manifest asks.
+
+Verified adversarially rather than by reading: a model fitted on **shuffled
+labels** must score no better than a constant against the same reference.
+It does.
+
+**The probe was then tested against planted leaks**, because a probe nobody
+has tried to fool is a ritual:
+
+| planted leak | skill | floor | |
+|---|---|---|---|
+| none | 0.2956 | 0.2965 | clean |
+| target copied into a feature | 1.0000 | 0.2965 | detected |
+| noisy copy (sd 2) | 0.9282 | 0.2965 | detected |
+| centred moving average of the target | 0.3348 | 0.2965 | detected |
+| target shifted from the future | 0.3221 | 0.3231 | **missed** |
+
+**The permutation probe cannot see lookahead**, because shuffling destroys
+the time ordering that makes lookahead a leak. That is covered instead by
+the step-function embargo measurement in `test_transforms.py`, which pushes
+a marker across a split boundary and counts the rows that saw it. Neither
+test subsumes the other.
+
+### A metric property worth knowing
+
+A model with **no predictive power scored 0.296 skill** on a synthetic
+fixture, because a constant predictor scores 0.296 against that reference.
+Skill is a ratio: where the reference is weaker than the training mean,
+predicting the mean beats it while knowing nothing. **The floor of a skill
+score is not zero in general.**
+
+On the real record it is zero — the hour-of-year climatology reaches 1.991
+MSE against a constant's 65.527, so a constant scores exactly 0.0000. The
+seasonal reference is doing its job here. Nothing in the framework
+**checks** that, though, and a project bringing a weak reference would get
+inflated skill with no warning.
+
+---
+
+## 2. Selection validity
+
+### The winner's drop is mostly not selection bias
+
+`report_selection_bias` reported the whole select→holdout drop as
+"optimism", attributing all of it to having chosen that candidate. It is
+two effects:
+
+```
+winner's total drop          +0.1980
+  window difficulty          +0.1657   hits every candidate
+  selection (winner's curse) +0.0323
+```
+
+Stable across thresholds. Reporting it as one **overstated selection bias
+six-fold**. Now decomposed. Note that 161 of 416 candidates are clipped at
+zero skill and never "drop", so window difficulty has to be measured over
+candidates that actually scored.
+
+### The select-winner ranks 96th of 416 on holdout
+
+The best available there scores 0.0617 higher. That is what the winner's
+curse looks like in a dense field — worth stating in the paper rather than
+leaving for a reviewer.
+
+### Half the field is statistically tied
+
+```
+n = 4,501  ->  n_eff = 85     (acf1 = 0.963, a 53x reduction)
+PAIRED test:  26 of 50 candidates NOT distinguishable from the leader (52%)
+```
+
+**An earlier version of this audit said 78%.** That used overlap between
+marginal intervals — the blunt instrument. Two models scored on the same
+hours share most of what makes an hour hard; the paired test differences
+the error series first and cancels it. 78% was a 26-point overstatement.
+
+52% still supports the project's premise: half the field is not separable,
+which is the Rashomon claim. The dashboard now marks it.
+
+---
+
+## 3. Statistical validity
+
+**The forecast bootstrap is correct.** It resamples blocks of *whole
+origins* and reassembles trajectories, with block length from the
+autocorrelation of per-origin RMSE. That is the right unit — origins six
+hours apart over a 384-hour horizon overlap almost completely, and
+resampling their rows would treat one forecast as hundreds of independent
+observations. This was the prime suspect and the suspicion was wrong.
+
+**`evaluation.bootstrap` was read by nothing.** `draws`, `unit` and `seed`
+were declared in every manifest and consumed nowhere. Inert configuration
+is worse than absent because it looks like a control. Now wired.
+
+**Calibration: median fine, range not.** The nominal 95% band covers 96.1%
+on select and 92.7% on holdout at the median — and ranges from **46.5% to
+100%**. A candidate whose band covers 46% is reporting intervals about half
+the width they should be, and the median hides it.
+
+**Open, not fixed:** `coverage` means two different things in one payload —
+interval calibration in the simulation half, row completeness in the
+forecast half.
+
+---
+
+## 4. Metric soundness — a real defect, now fixed
+
+The ranking filled any missing metric with **0.5 "neutral"**. It is not
+neutral; it is a claim of *average*, shown as a measurement:
+
+| metric | fabricated for |
+|---|---|
+| `drift_robustness` | 193 of 416 (46%) |
+| `input_loss_robustness` | 161 (39%) |
+| **both** | **161 (39%)** — ⅔ of their maintainability score invented |
+
+`crps_skill` looked worse at 23% and is fine: `probabilistic_only`,
+excluded from the deterministic ranking, and all 96 probabilistic
+candidates have it.
+
+Both implementations now renormalise each axis over the metrics a candidate
+actually has. Nothing is dropped — what the 0.5 was protecting against,
+solved in the wrong place — and nothing is invented.
+
+**Effect on the published ranking: none.** Winner unchanged, top 20
+unchanged in membership and order, and the winner's maintainability was
+measured on 100% of its declared weight. It was never leaning on fabricated
+values; 39% of the field was.
+
+**Pool sensitivity, checked:** 9 of 10 metrics are native `[0,1]` and carry
+their own scale, so dropping the worst 20% of the pool moves no score at
+all. Only `dependency_surface` is min-maxed against the pool; narrowing the
+sensor range moves scores by ≤0.019 — enough to reorder 7 of the top 20,
+which matters only because that top is densely packed.
+
+---
+
+## 5. Rashomon construction — sound
+
+The acceptance criterion is MSE ≤ 1.0 °C² (RMSE ≤ 1.0). Of 51 candidates
+carrying intervals, 40 are inside, 11 outside, and **1 straddles the
+threshold**. Set membership is determined for 98% of the field: the
+boundary sits well clear of the mass of candidates and is not an artifact
+of where it was drawn.
+
+---
+
+## 6. Reproducibility — sound
+
+Two full runs of an example differ in **exactly two fields**:
+`runtime_seconds` and `holdout_runtime_seconds`, wall-clock timings that
+cannot be deterministic and are not scored. Every quantity entering a
+ranking was bit-identical.
+
+Provenance stamps commit, **dirty flag**, python, platform, library
+versions and seed. The dirty flag matters as much as the hash: a commit
+identifies the code only if the working tree matched it.
+
+`tests/test_determinism.py` guards all of this, including that
+`runtime_seconds` never becomes a scored metric.
+
+---
+
+## What remains
+
+1. **No skill-floor check.** A project with a weak reference gets inflated
+   skill silently. The framework should report what a constant predictor
+   scores against the chosen reference.
+2. **Interval calibration varies 46%–100%** and only the median is visible.
+3. **`coverage` is overloaded** across the two halves.
+4. **Simulation `vs_leader` is computed but not yet in the published
+   `bench.json`** — script 11 needs a re-run to carry it.
+
+## A note on the audit itself
+
+Four of the findings above were corrections to work done earlier in this
+same effort, and two were corrections to the audit's own first answers. The
+78% figure, the leakage probe that could not detect a planted leak, a fix
+applied one layer above where the value was invented, and the exporter and
+dashboard ranking the same candidates differently — each looked right until
+it was measured. That is the argument for measuring rather than reading.
