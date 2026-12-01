@@ -165,6 +165,119 @@ def leader_verdicts(residuals: dict, leader_id: str, draws: int = 2000,
     return out
 
 
+def leader_verdicts_by_origin(residuals: dict, leader_id: str,
+                              draws: int = 2000, seed: int = 0) -> dict:
+    """Which FORECAST candidates the evidence cannot separate from the leader.
+
+    `residuals` maps a model_id to (origins, valid_times, errors): one entry
+    per scored (origin, lead) row, exactly as a rolling-origin backtest
+    produces them.
+
+    THE RESAMPLING UNIT IS THE ORIGIN, and that is the whole difference from
+    `leader_verdicts`. Every lead in one issued forecast comes from a single
+    fitted model reading a single state of the world, and when that issue is
+    wrong it is usually wrong across the horizon. Resampling its rows
+    independently would count one mistake as sixty-one and report an interval
+    far tighter than the record earns. So whole origins are drawn, with all
+    their leads attached, and the effective n is counted in origins.
+
+    Rows are still PAIRED on (origin, valid_time) before anything is
+    resampled. The generic backtest lets each architecture drop the rows it
+    personally cannot use, so two candidates do not necessarily hold the same
+    (origin, lead) grid; differencing them as issued would compare one model's
+    hours against another's.
+
+    The statistic is the difference in POOLED RMSE rather than the simulation
+    half's mean squared-error difference, because that is the number the
+    forecast table beside it reports. The VERDICT barely cares: RMSE is
+    monotone in MSE, so every draw lands on the same side of zero under both
+    and the two intervals exclude zero together, save for a knife edge where
+    the 2.5% quantile is interpolated between neighbouring draws of opposite
+    sign. Checked over 300 synthetic benches straddling the boundary rather
+    than argued: no disagreement. Only the printed units change.
+    """
+    if leader_id not in residuals:
+        return {}
+
+    def keyed(entry) -> dict:
+        origins, times, errs = entry
+        return {(o, t): e for o, t, e in zip(origins, times, errs)
+                if np.isfinite(e)}
+
+    lead = keyed(residuals[leader_id])
+
+    out: dict = {}
+    for mid, entry in residuals.items():
+        if mid == leader_id:
+            out[mid] = {"is_leader": True}
+            continue
+
+        by_origin: dict = {}
+        for k, e in keyed(entry).items():
+            ref = lead.get(k)
+            if ref is not None:
+                by_origin.setdefault(k[0], []).append((ref, e))
+        keys = sorted(by_origin)
+        n = len(keys)
+        # Forty shared origins, the same floor the hourly half puts on its
+        # paired rows and for the same reason: below it a percentile interval
+        # describes the resampler rather than the record.
+        if n < 40:
+            out[mid] = None
+            continue
+
+        ss_a = np.array([sum(p[0] ** 2 for p in by_origin[k]) for k in keys])
+        ss_b = np.array([sum(p[1] ** 2 for p in by_origin[k]) for k in keys])
+        cnt = np.array([len(by_origin[k]) for k in keys], dtype="float64")
+
+        # Block length from the per-origin DIFFERENCE series, which is what
+        # gets resampled. No floor of 10 here, unlike the hourly half:
+        # origins are issued hours or days apart and their correlation is
+        # whatever the horizon overlap makes it, so a floor borrowed from
+        # hourly residuals would discard evidence this record really has.
+        d_per = (ss_b - ss_a) / cnt
+        with np.errstate(invalid="ignore", divide="ignore"):
+            a1 = (float(np.corrcoef(d_per[:-1], d_per[1:])[0, 1])
+                  if n > 2 else 0.0)
+        if not np.isfinite(a1):
+            a1 = 0.0
+        tau = -1.0 / np.log(abs(a1)) if 0.0 < abs(a1) < 1.0 else 1.0
+        block = int(min(max(2.0 * tau, 1), max(n // 4, 1)))
+
+        rng = np.random.default_rng(seed)
+        nb = int(np.ceil(n / block))
+        starts = rng.integers(0, n - block + 1, size=(draws, nb))
+        idx = (starts[:, :, None] + np.arange(block)).reshape(draws, -1)[:, :n]
+
+        # Pooled, not the mean of per-origin RMSEs: an origin that lost half
+        # its leads to a missing forcing carries half the weight, which is
+        # how much evidence it actually brought.
+        rows = cnt[idx].sum(axis=1)
+        delta = (np.sqrt(ss_b[idx].sum(axis=1) / rows)
+                 - np.sqrt(ss_a[idx].sum(axis=1) / rows))
+        lo, hi = (float(x) for x in np.percentile(delta, [2.5, 97.5]))
+
+        # The OBSERVED difference, not the mean of the draws. The draws are
+        # there to describe how far this number could have fallen, and a
+        # point estimate taken from them reports the resampling instead.
+        obs = float(np.sqrt(ss_b.sum() / cnt.sum())
+                    - np.sqrt(ss_a.sum() / cnt.sum()))
+
+        out[mid] = {
+            "delta_vs_leader": round(obs, 5),
+            "lo": round(lo, 5),
+            "hi": round(hi, 5),
+            "distinguishable": bool(lo > 0 or hi < 0),
+            # `n_paired` counts ORIGINS here and HOURS on the simulation
+            # half; `unit`, set by `for_page`, is what says which.
+            "n_paired": int(n),
+            "n_rows": int(cnt.sum()),
+            "block": int(block),
+            "n_eff": round(n / block, 1),
+        }
+    return out
+
+
 def for_page(verdicts: dict, unit: str = "hours") -> dict:
     """Rename a verdict to the keys the dashboard reads.
 

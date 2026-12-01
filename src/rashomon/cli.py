@@ -126,7 +126,7 @@ def run_forecast(man, src, frame, date_col, ref_factory, quiet=False,
     """
     spec = man.forecast
     if spec is None:
-        return []
+        return [], {}
 
     # Architectures are plugins; the loop that drives them is the core's.
     # Requiring a backtest() beside each architecture -- which an earlier
@@ -146,7 +146,7 @@ def run_forecast(man, src, frame, date_col, ref_factory, quiet=False,
                   f"a real forecast archive exists; the adapter does not "
                   f"supply one, and substituting observations would measure "
                   f"something else entirely.")
-            return []
+            return [], {}
         fframe = getter()
         exog = tuple(spec.available_at_issue)
     else:
@@ -158,7 +158,7 @@ def run_forecast(man, src, frame, date_col, ref_factory, quiet=False,
             print(f"  forecast: no origin has {spec.effective_warmup}h of "
                   f"history behind it and {spec.horizon_hours}h of truth "
                   f"ahead; the record is too short for this horizon")
-            return []
+            return [], {}
         exog = tuple(c for c in spec.available_at_issue if c in frame.columns)
         fframe = fx.build_frame(
             frame, date_col, man.target, origins, spec.horizon_hours,
@@ -167,7 +167,7 @@ def run_forecast(man, src, frame, date_col, ref_factory, quiet=False,
 
     if fframe is None or fframe.empty:
         print("  forecast: no evaluable (origin, lead) rows")
-        return []
+        return [], {}
 
     origins = sorted(pd.DatetimeIndex(fframe["analysis_time"]).unique())
     print(f"  forecast: {len(origins):,} origins x {spec.horizon_hours}h "
@@ -610,6 +610,40 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
                 unc.for_page(verdicts, unit="hours"))
             print(f"\n  leader (best holdout accuracy): {best}")
             print(f"  {unc.summarise(verdicts)}")
+
+    # The same question on the forecast half. Until now only the
+    # Guntersville-specific script 16 computed this, so any project driven by
+    # a manifest got ties marked on its simulation half and a bare ranking on
+    # its forecast half -- the half whose effective sample size is the
+    # smallest, and so the half where an unsupported ordering is likeliest.
+    #
+    # Anchored on the lowest RMSE rather than the weighted winner, for the
+    # reason given above. There is no hold-out split to prefer here: a
+    # rolling-origin backtest is already out of sample at every origin, since
+    # the model is refitted on data strictly before the issue time and never
+    # sees what it is scored against.
+    if forecast_rows and forecast_runs:
+        scored = [r for r in forecast_rows
+                  if r.get("rmse") is not None and r["rmse"] == r["rmse"]]
+        if scored:
+            fbest = min(scored, key=lambda r: r["rmse"])["model_id"]
+            boot = (man.evaluation or {}).get("bootstrap") or {}
+            fverdicts = unc.leader_verdicts_by_origin(
+                {mid: (res["origin"].to_numpy(),
+                       res["valid_time"].to_numpy(),
+                       res["error"].to_numpy(dtype="float64"))
+                 for mid, res in forecast_runs.items()},
+                fbest,
+                draws=int(boot.get("draws", 2000)),
+                seed=int(boot.get("seed", 0)))
+            # Whole origins were resampled, so the page must say "origins"
+            # and not "hours": the same effective n means a very different
+            # amount of evidence between them.
+            shaped = unc.for_page(fverdicts, unit="origins")
+            for r in forecast_rows:
+                r["vs_leader"] = shaped.get(r["model_id"])
+            print(f"\n  forecast leader (lowest RMSE): {fbest}")
+            print(f"  {unc.summarise(fverdicts)}")
 
     prefs = tx.Preferences(axis_weights=dict(man.default_weights))
     ranked = tx.score(df, prefs).sort_values("overall_score", ascending=False)

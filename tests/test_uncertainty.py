@@ -200,3 +200,132 @@ def test_the_page_shape_uses_the_keys_the_page_reads():
     assert got["effective_n"] == raw["other"]["n_eff"]
     # And no raw spelling may leak through, or the two drift apart again.
     assert not {"lo", "hi", "n_eff"} & set(got)
+
+
+# --------------------------------------------------------------------------- #
+# The forecast half: the unit resampled is the ORIGIN, not the row
+# --------------------------------------------------------------------------- #
+
+def _runs(lead_err: np.ndarray, cand_err: np.ndarray, by_row: bool = False):
+    """Two models' backtest rows as (origins, valid_times, errors).
+
+    Arrays come in shaped (n_origins, n_leads). `by_row` relabels every lead
+    as its own origin, which is the counterfactual the grouping exists to
+    rule out.
+    """
+    n_o, n_l = lead_err.shape
+    origin = np.repeat(np.arange(n_o), n_l)
+    # Overlapping valid times across origins, as a rolling horizon really
+    # produces -- the key is (origin, valid_time), so they do not collide.
+    time = np.tile(np.arange(n_l), n_o) + origin * 6
+    if by_row:
+        origin = np.arange(n_o * n_l)
+        time = origin
+    return {"lead": (origin, time, lead_err.ravel()),
+            "cand": (origin, time, cand_err.ravel())}
+
+
+def _tied_pair(seed: int = 5, n_o: int = 120, n_l: int = 24):
+    """Two forecasts of equal skill, each wrong in its own correlated way."""
+    rng = np.random.default_rng(seed)
+    lead = rng.normal(0, 1, (n_o, n_l))
+    # A per-ORIGIN component plus per-lead noise, scaled to unit variance so
+    # the two models are genuinely equal rather than merely close.
+    shared = rng.normal(0, 0.3, (n_o, 1))
+    cand = shared + rng.normal(0, np.sqrt(1 - 0.09), (n_o, n_l))
+    return lead, cand
+
+
+def test_an_origin_is_resampled_whole_not_lead_by_lead():
+    """The property this function exists for.
+
+    One forecast that goes wrong goes wrong across its horizon: here 15% of
+    issues are badly off at every lead. That is fifteen mistakes in a hundred
+    issues, not three hundred and sixty in two thousand eight hundred, and
+    the interval has to count them the way they happened.
+    """
+    rng = np.random.default_rng(3)
+    lead = rng.normal(0, 1, (120, 24))
+    cand = lead.copy()
+    cand[rng.random(120) < 0.15] *= 3.0          # whole issues, all leads
+
+    grouped = unc.leader_verdicts_by_origin(
+        _runs(lead, cand), "lead", draws=600)["cand"]
+    rowwise = unc.leader_verdicts_by_origin(
+        _runs(lead, cand, by_row=True), "lead", draws=600)["cand"]
+
+    wide = grouped["hi"] - grouped["lo"]
+    narrow = rowwise["hi"] - rowwise["lo"]
+    assert wide > 2 * narrow, (
+        f"resampling whole origins must widen the interval: "
+        f"{wide:.4f} against {narrow:.4f}")
+    assert grouped["n_paired"] == 120, "the unit counted is the origin"
+    assert grouped["n_rows"] == 2880, "every lead still carries its evidence"
+
+
+def test_two_forecasts_of_equal_skill_are_tied():
+    lead, cand = _tied_pair()
+    v = unc.leader_verdicts_by_origin(_runs(lead, cand), "lead", draws=600)["cand"]
+    assert v["distinguishable"] is False
+    assert v["lo"] < 0 < v["hi"]
+
+
+def test_a_clearly_worse_forecast_is_distinguishable():
+    rng = np.random.default_rng(5)
+    lead = rng.normal(0, 1, (120, 24))
+    v = unc.leader_verdicts_by_origin(
+        _runs(lead, lead + 1.5), "lead", draws=600)["cand"]
+    assert v["distinguishable"] is True
+    assert v["lo"] > 0, "the candidate is worse, so the difference is positive"
+
+
+def test_it_pairs_before_it_resamples():
+    """Rows the leader never scored cannot enter the comparison.
+
+    The generic backtest lets each architecture drop the rows it personally
+    cannot use, so a candidate may hold (origin, lead) cells the leader does
+    not. Scoring those would compare one model's hours against another's.
+    """
+    lead, cand = _tied_pair(seed=7)
+    runs = _runs(lead, cand)
+    o, t, e = runs["cand"]
+    padded = dict(runs)
+    # Twenty origins the leader never issued, and flawless ones at that.
+    padded["cand"] = (np.r_[o, 900 + np.arange(20)],
+                      np.r_[t, 9000 + np.arange(20)],
+                      np.r_[e, np.zeros(20)])
+
+    plain = unc.leader_verdicts_by_origin(runs, "lead", draws=400)["cand"]
+    extra = unc.leader_verdicts_by_origin(padded, "lead", draws=400)["cand"]
+    assert extra == plain, "unpaired rows must not move the verdict at all"
+
+
+def test_too_few_shared_origins_yields_no_verdict():
+    lead, cand = _tied_pair(n_o=30)
+    out = unc.leader_verdicts_by_origin(_runs(lead, cand), "lead", draws=200)
+    assert out["cand"] is None, "30 origins is not a comparison"
+
+
+def test_the_leader_marks_itself_and_an_absent_one_yields_nothing():
+    lead, cand = _tied_pair()
+    runs = _runs(lead, cand)
+    out = unc.leader_verdicts_by_origin(runs, "lead", draws=200)
+    assert out["lead"] == {"is_leader": True}
+    assert unc.leader_verdicts_by_origin(runs, "nobody") == {}
+
+
+def test_the_forecast_verdict_reaches_the_page_as_origins():
+    """One translation for both halves, carrying the unit it was measured in.
+
+    "effective n ~ 85" is a different claim from 85 forecasts than from 85
+    hours, so the page is told which rather than left to assume.
+    """
+    lead, cand = _tied_pair(seed=11)
+    raw = unc.leader_verdicts_by_origin(_runs(lead, cand), "lead", draws=400)
+    page = unc.for_page(raw, unit="origins")["cand"]
+    assert page["unit"] == "origins"
+    assert page["ci_lo"] == raw["cand"]["lo"]
+    assert page["ci_hi"] == raw["cand"]["hi"]
+    assert page["effective_n"] == raw["cand"]["n_eff"]
+    assert page["n_paired"] == raw["cand"]["n_paired"]
+    assert not {"lo", "hi", "n_eff"} & set(page), "no raw spelling may leak"

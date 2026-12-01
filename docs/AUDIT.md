@@ -252,6 +252,49 @@ identifies the code only if the working tree matched it.
    That is the conservative direction for a claim that the evidence does
    not support an ordering.
 
+6. ~~A manifest-driven project gets no forecast verdict.~~ **Wired.** The
+   simulation half of `rashomon <manifest>` has marked ties since item 5;
+   the forecast half had none, because only the Guntersville-specific
+   `scripts/16_distinguishability.py` ever computed them. Any project
+   using the framework's own runner got ties on one half and a bare
+   ranking on the other -- and on the half whose effective sample size is
+   by far the smaller, which is exactly where an unsupported ordering is
+   likeliest (PORTING_NOTES 32: 240 issued forecasts carried about 18
+   origins' worth of independent evidence).
+
+   `uncertainty.leader_verdicts_by_origin` resamples WHOLE ORIGINS, with
+   all their leads attached. Every lead in one issued forecast comes from
+   a single fitted model reading a single state of the world, so one bad
+   issue is one mistake and not sixty-one. Measured on a synthetic bench
+   where 15% of issues go wrong across their whole horizon, grouping
+   widens the interval **3.0x** against resampling leads independently;
+   that factor is the finding, and it is the same one section 32 reports
+   on the real record.
+
+   Rows are PAIRED on (origin, valid_time) before anything is resampled,
+   because the generic backtest lets each architecture drop the rows it
+   personally cannot use. On the building example 2,839 of 2,856 origins
+   survive the pairing, and the other 17 would have compared one model's
+   hours against another's.
+
+   The statistic is the pooled RMSE difference, which is what the
+   forecast table beside it reports, rather than the simulation half's
+   mean squared-error difference. Checked rather than argued: across 300
+   synthetic benches straddling the tied/distinguishable boundary the two
+   statistics never once disagreed on a verdict.
+
+   `scripts/16` is left alone. It refits the top 20 Guntersville
+   candidates from scratch rather than reading runs already in memory,
+   and re-pointing it at the shared function would move published numbers
+   that nothing has asked to move.
+
+   Found while wiring it: `run_forecast` returned a bare `[]` on four
+   paths while its caller unpacked two values. Three of those four are
+   reachable, so a manifest whose record was too short for its horizon --
+   or whose adapter declared a forecast archive it did not supply --
+   crashed on `not enough values to unpack` instead of printing the
+   message written for exactly that case.
+
 ## A note on the audit itself
 
 Four of the findings above were corrections to work done earlier in this
