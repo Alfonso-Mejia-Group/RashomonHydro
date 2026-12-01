@@ -43,6 +43,7 @@ from . import registry as reg
 from . import repository as repo
 from . import scoring as sc
 from . import taxonomy as tx
+from . import uncertainty as unc
 from . import transforms as tfm
 
 
@@ -405,6 +406,11 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
     # second answer, and the line being drawn must be the one scored.
     traces: dict = {}
     frames_meta: dict = {}
+    # Held-out residuals per candidate, kept for the paired bootstrap.
+    # Stored WITH their timestamps: feature sets survive different dropna
+    # calls, so two candidates' error series are not the same rows and
+    # pairing them by position would difference unrelated hours.
+    resid: dict = {}
     wanted_groups = set(only_groups or [])
     for gname, cols in groups.items():
         if wanted_groups and gname not in wanted_groups:
@@ -508,6 +514,14 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
                         te_sc[date_col], model.predict(te_sc[cols]), _st)[1],
                 }
 
+            try:
+                _p = np.asarray(model.predict(te_sc[cols]), dtype="float64")
+                resid[f"{cname} - {gname}"] = (
+                    te_sc[date_col].to_numpy(),
+                    _p - te_sc[man.target].to_numpy(dtype="float64"))
+            except Exception:                            # noqa: BLE001
+                pass
+
             row.update({"model_id": f"{cname} - {gname}", "family": cname,
                         "feature_set": gname, "n_features": len(cols),
                         "feature_set_label": gname,
@@ -539,6 +553,24 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
 
     # -- rank --------------------------------------------------------------- #
     df = pd.DataFrame(rows)
+
+    # Which of these the evidence can actually tell apart.
+    #
+    # Anchored on the best HOLDOUT ACCURACY, not on the three-axis winner,
+    # and deliberately: the axis weights are a slider on the page, so a
+    # verdict relative to the weighted winner would be wrong the moment
+    # anyone moved one. Accuracy is fixed for a given bench, so the verdict
+    # computed here stays true however the weights are set. This is also
+    # what the forecast half anchors on, so "tied with leader" means the
+    # same thing on both.
+    if resid and "holdout_level_skill" in df.columns:
+        best = df.loc[df["holdout_level_skill"].idxmax(), "model_id"]             if df["holdout_level_skill"].notna().any() else None
+        if best in resid:
+            verdicts = unc.leader_verdicts(resid, best, draws=2000, seed=0)
+            df["vs_leader"] = df["model_id"].map(verdicts)
+            print(f"\n  leader (best holdout accuracy): {best}")
+            print(f"  {unc.summarise(verdicts)}")
+
     prefs = tx.Preferences(axis_weights=dict(man.default_weights))
     ranked = tx.score(df, prefs).sort_values("overall_score", ascending=False)
 

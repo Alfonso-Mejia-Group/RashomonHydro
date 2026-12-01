@@ -1,0 +1,151 @@
+"""Intervals that keep the autocorrelation, and the paired leader test.
+
+The property that matters is not that a bootstrap runs. It is that the
+interval is WIDER than one computed as though the rows were independent,
+because on this kind of record they are not, and an interval that forgets
+that is confidently wrong rather than merely imprecise.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from rashomon import uncertainty as unc
+
+
+def ar1(n: int, rho: float, seed: int = 0, scale: float = 1.0) -> np.ndarray:
+    """Autocorrelated noise, like a residual series from an hourly record."""
+    rng = np.random.default_rng(seed)
+    e = rng.normal(0, scale, n)
+    out = np.empty(n)
+    out[0] = e[0]
+    for i in range(1, n):
+        out[i] = rho * out[i - 1] + np.sqrt(1 - rho ** 2) * e[i]
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# The interval
+# --------------------------------------------------------------------------- #
+
+def test_block_bootstrap_reports_the_effective_sample_size():
+    err = ar1(4000, 0.96, seed=1)
+    out = unc.block_bootstrap(err, draws=400)
+    assert out["n"] == 4000
+    assert out["n_eff"] < 400, "autocorrelation must shrink the effective n"
+    assert out["acf1"] > 0.9
+    assert out["block"] > 10, "block length should follow the decorrelation time"
+
+
+def test_a_more_correlated_series_gets_a_smaller_effective_n():
+    low = unc.block_bootstrap(ar1(4000, 0.30, seed=2), draws=300)
+    high = unc.block_bootstrap(ar1(4000, 0.96, seed=2), draws=300)
+    assert high["n_eff"] < low["n_eff"] / 5
+
+
+def test_the_block_interval_is_wider_than_an_iid_one():
+    """THE property. An iid bootstrap on correlated rows is too narrow, and
+    too narrow is the failure that makes noise look like a result."""
+    err = ar1(4000, 0.96, seed=3)
+    block = unc.block_bootstrap(err, draws=600)
+    block_w = block["rmse_hi"] - block["rmse_lo"]
+
+    rng = np.random.default_rng(0)
+    sq = err ** 2
+    iid = np.sqrt(sq[rng.integers(0, len(sq), size=(600, len(sq)))].mean(axis=1))
+    iid_w = float(np.percentile(iid, 97.5) - np.percentile(iid, 2.5))
+
+    assert block_w > 2 * iid_w, (
+        f"block interval {block_w:.4f} is not meaningfully wider than the "
+        f"iid one {iid_w:.4f}; the correlation is being ignored")
+
+
+def test_too_short_a_series_returns_nothing_rather_than_a_number():
+    assert unc.block_bootstrap(ar1(20, 0.5), draws=50) == {}
+
+
+# --------------------------------------------------------------------------- #
+# The paired leader test
+# --------------------------------------------------------------------------- #
+
+def _resid(n=3000, rho=0.95, seed=0, scale=1.0, shift=0.0):
+    t = np.arange(n, dtype="int64")
+    return t, ar1(n, rho, seed=seed, scale=scale) + shift
+
+
+def test_a_model_is_not_distinguishable_from_itself():
+    t, e = _resid()
+    v = unc.leader_verdicts({"lead": (t, e), "same": (t, e.copy())},
+                            "lead", draws=400)
+    assert v["lead"] == {"is_leader": True}
+    assert v["same"]["distinguishable"] is False
+    assert v["same"]["delta_vs_leader"] == pytest.approx(0.0, abs=1e-9)
+
+
+def test_a_clearly_worse_model_is_distinguishable():
+    t, e = _resid(scale=1.0)
+    _, bad = _resid(scale=3.0, seed=7)
+    v = unc.leader_verdicts({"lead": (t, e), "bad": (t, bad)},
+                            "lead", draws=400)
+    assert v["bad"]["distinguishable"] is True
+    assert v["bad"]["delta_vs_leader"] > 0, "worse model must have larger MSE"
+
+
+def test_a_marginally_different_model_is_called_tied():
+    """The case the whole exercise exists for: a visible gap in the point
+    estimates that the evidence cannot support.
+
+    The two series need INDEPENDENT noise. Scaling one copy of the other by
+    1.02 makes the squared difference e^2 * (1.02^2 - 1), which is positive
+    on every single row -- a perfectly systematic gap with no sign variation
+    at all, and detectable at any sample size. That is not a marginal case,
+    it is a certainty wearing a small number, and the first version of this
+    test mistook one for the other.
+    """
+    t, e = _resid(seed=0)
+    _, nearly = _resid(seed=99, scale=1.02)
+    rmse_gap = float(np.sqrt((nearly ** 2).mean()) - np.sqrt((e ** 2).mean()))
+    assert abs(rmse_gap) < 0.05, "fixture should differ only slightly"
+    v = unc.leader_verdicts({"lead": (t, e), "nearly": (t, nearly)},
+                            "lead", draws=600)
+    assert v["nearly"]["distinguishable"] is False, (
+        f"a {rmse_gap:+.4f} RMSE gap on autocorrelated data was called real")
+
+
+def test_pairing_is_on_timestamps_not_position():
+    """REGRESSION. Feature sets survive different dropna calls, so two
+    candidates' error series are not the same rows -- 8,680 against 8,513 on
+    this project's own bench. Pairing by position would difference unrelated
+    hours and report a confident interval around nothing."""
+    n = 3000
+    t_full = np.arange(n, dtype="int64")
+    e = ar1(n, 0.95, seed=0)
+
+    # Same model, but its series is missing a block in the middle.
+    keep = np.ones(n, dtype=bool)
+    keep[1000:1200] = False
+    t_short, e_short = t_full[keep], e[keep]
+
+    v = unc.leader_verdicts({"lead": (t_full, e), "gappy": (t_short, e_short)},
+                            "lead", draws=400)
+    assert v["gappy"]["n_paired"] == int(keep.sum())
+    # Identical errors on every paired row, so the difference is exactly zero.
+    assert v["gappy"]["delta_vs_leader"] == pytest.approx(0.0, abs=1e-9)
+    assert v["gappy"]["distinguishable"] is False
+
+
+def test_too_little_overlap_yields_no_verdict():
+    """Better to say nothing than to compare two models on twelve hours."""
+    t, e = _resid(n=3000)
+    v = unc.leader_verdicts({"lead": (t, e), "tiny": (t[:12], e[:12])},
+                            "lead", draws=200)
+    assert v["tiny"] is None
+
+
+def test_summarise_counts_the_ties():
+    t, e = _resid(seed=0)
+    _, bad = _resid(scale=4.0, seed=9)
+    v = unc.leader_verdicts({"lead": (t, e), "same": (t, e.copy()),
+                             "bad": (t, bad)}, "lead", draws=300)
+    text = unc.summarise(v)
+    assert "1 of 2" in text and "NOT distinguishable" in text

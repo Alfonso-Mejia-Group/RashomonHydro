@@ -102,7 +102,9 @@ for mid, e in errs.items():
     lo, hi = np.percentile(d, [2.5, 97.5])
     out[mid] = {"delta_vs_leader": round(float(np.mean(d)), 4),
                 "ci_lo": round(float(lo), 4), "ci_hi": round(float(hi), 4),
-                "distinguishable": bool((lo > 0) == (hi > 0)),
+                # Excludes zero. `(lo > 0) == (hi > 0)` calls an interval
+                # that merely TOUCHES zero distinguishable, which it is not.
+                "distinguishable": bool(lo > 0 or hi < 0),
                 "n_origins": n, "block_origins": blk,
                 "effective_n": round(n / max(1, blk), 1)}
 
