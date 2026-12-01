@@ -116,6 +116,24 @@ def axis_coverage(man, taxonomy, ranked: pd.DataFrame) -> dict:
         }
     return out
 
+
+def _reference_label(man, spec: str) -> str:
+    """A readable name for a reference plugin, for the page's footnote."""
+    if not spec:
+        return "a reference baseline"
+    name = spec.split(":")[-1].replace("builtin:", "")
+    pretty = {
+        "hour_of_year_climatology": "an hour-of-year climatology",
+        "persistence": "persistence (the last value before the forecast)",
+        "climatology_baseline": "an hour-of-year climatology",
+        "persistence_baseline": "persistence (the last value before the forecast)",
+    }.get(name)
+    if pretty:
+        return pretty
+    # A project's own reference: use its name rather than guess at its
+    # meaning. Saying the wrong thing confidently is what this replaces.
+    return name.replace("_", " ")
+
 def build_payload(man, ranked: pd.DataFrame, groups: dict[str, list[str]],
                   taxonomy, describe: dict | None = None,
                   extra_uses: dict | None = None) -> dict:
@@ -164,6 +182,22 @@ def build_payload(man, ranked: pd.DataFrame, groups: dict[str, list[str]],
              "description": m.description}
             for m in taxonomy.METRICS
         ],
+        # What the skill scores are measured AGAINST, in words.
+        #
+        # The page used to assert "an hour-of-year climatology" in fixed
+        # text. That is this project's choice; the building example scores
+        # against the same hour last week and the appliances one against a
+        # weekday-hour profile, so on two dashboards out of three the page
+        # stated something false about every number on it. A reference is a
+        # modelling decision with consequences for every score downstream,
+        # which makes it the last thing that should be hardcoded.
+        "reference_label": {
+            "simulation": _reference_label(man, (man.reference or {}).get("plugin", "")),
+            **({"forecast": _reference_label(
+                man, man.forecast.reference
+                or (man.reference or {}).get("plugin", ""))}
+               if man.forecast else {}),
+        },
         "provenance": pv.stamp(seed=0),
         "uses": {
             "simulation": {
