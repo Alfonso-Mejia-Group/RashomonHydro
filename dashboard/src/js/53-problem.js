@@ -7,7 +7,22 @@
     host.textContent = "";
     if (!best) { host.appendChild(B.el("p", "note", "No candidate selected.")); return; }
     const prob = B.DATA.uses[B.state.use].problems[best.c.ceiling_key];
-    if (!prob) { host.appendChild(B.el("p", "note", "No probe recorded for this input set.")); return; }
+    if (!prob) {
+      // "No probe recorded for this input set" reads as a gap for THIS set,
+      // with others presumably covered. Usually the truth is that the bench
+      // ran no probes at all -- the flexibility ceiling is an extra
+      // experiment, not a by-product of ranking -- and a reader who thinks
+      // one input set was skipped will go looking for why.
+      const any = Object.keys(
+        (B.DATA.uses[B.state.use] || {}).problems || {}).length > 0;
+      host.appendChild(B.el("p", "note", any
+        ? "No flexibility probe was run for this input set."
+        : "This bench ran no flexibility probes. The ceiling is a separate "
+          + "experiment — fit a deliberately over-flexible model to each "
+          + "input set to find the accuracy that set can support at all — "
+          + "and nothing here depends on it."));
+      return;
+    }
 
     const ce = prob.ceiling, simple = ce.simple_suffices;
     host.appendChild(B.el("p", "note",

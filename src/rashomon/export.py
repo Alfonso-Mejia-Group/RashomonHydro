@@ -290,3 +290,81 @@ def decimated(times, values, stride: int):
     vals = [None if v is None or v != v else round(float(v), 3)
             for v in list(values)[::stride]]
     return hours, vals
+
+
+#: Origins kept per window. The lead plot draws one issued trajectory at a
+#: time with a stepper, so a handful spread across the window is what a
+#: reader can actually move through; every origin would be megabytes nobody
+#: pages past.
+ORIGINS_PER_WINDOW = 6
+
+
+def _pick(values: list, n: int) -> list:
+    """`n` items spread evenly across `values`, ends included."""
+    if len(values) <= n:
+        return list(values)
+    step = (len(values) - 1) / (n - 1)
+    return [values[int(round(i * step))] for i in range(n)]
+
+
+def build_forecast_series(man, ranked: pd.DataFrame, runs: dict,
+                          select_end, top: int = 12) -> dict:
+    """Issued trajectories for the lead plot, from the backtest rows.
+
+    `runs` maps a candidate's model_id to the frame backtest returned: one
+    row per (origin, lead) with `predicted` and `observed`. Those rows are
+    already the thing the plot wants; they simply had nowhere to go, so the
+    forecast view of a manifest-driven bench showed an empty panel telling
+    the reader to run a script belonging to a different project.
+
+    Origins are split at `select_end` into the window the ranking used and
+    the held-out one, because the plot lets a reader switch between them --
+    and seeing a forecast that looks fine on the ranked window and falls
+    apart on the held-out one is most of the value of being able to look.
+    """
+    spec = man.forecast
+    out_series = {}
+    for pos, (_, row) in enumerate(ranked.iterrows()):
+        if pos >= top:
+            break
+        mid = str(row.get("model_id", ""))
+        res = runs.get(mid)
+        if res is None or res.empty:
+            continue
+        entry = {"model_id": mid}
+        for wname, mask in (
+                ("select", res["origin"] < select_end),
+                ("holdout", res["origin"] >= select_end)):
+            part = res[mask]
+            if part.empty:
+                entry[wname] = []
+                continue
+            origins = sorted(pd.DatetimeIndex(part["origin"]).unique())
+            blocks = []
+            for o in _pick(origins, ORIGINS_PER_WINDOW):
+                g = part[part["origin"] == o].sort_values("lead_hour")
+                blocks.append({
+                    "origin": pd.Timestamp(o).strftime("%Y-%m-%dT%H:%MZ"),
+                    "lead": [int(v) for v in g["lead_hour"]],
+                    "pred": [None if v != v else round(float(v), 3)
+                             for v in g["predicted"]],
+                    "obs": [None if v != v else round(float(v), 3)
+                            for v in g["observed"]],
+                })
+            entry[wname] = blocks
+        out_series[str(pos)] = entry
+
+    return {
+        "generated": pd.Timestamp.utcnow().strftime("%Y-%m-%d %H:%M UTC"),
+        "horizon_hours": spec.horizon_hours,
+        "windows": {
+            "horizon_hours": spec.horizon_hours,
+            "interim": False,
+            "reason": man.windows.test_end_reason,
+            "select_start": man.windows.train_end,
+            "test_start": man.windows.select_end,
+            "train_window_hours": spec.train_window_hours,
+            "skipped_pairs": [],
+        },
+        "series": out_series,
+    }

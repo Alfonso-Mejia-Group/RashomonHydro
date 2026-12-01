@@ -206,6 +206,9 @@ def run_forecast(man, src, frame, date_col, ref_factory, quiet=False,
         cards = {k: v for k, v in cards.items() if k in set(families)}
 
     rows = []
+    # The backtest rows themselves, kept so the lead plot can draw the
+    # trajectories that produced the numbers rather than a second set.
+    runs: dict = {}
     for aname, factory in archs.items():
         for cname, card in sorted(cards.items()):
             t0 = time.time()
@@ -278,6 +281,7 @@ def run_forecast(man, src, frame, date_col, ref_factory, quiet=False,
                 "fit_seconds": round(time.time() - t0, 2),
             })
             rows.append(row)
+            runs[row["model_id"]] = res
             if not quiet:
                 print(f"    {cname + '/' + aname:<34}"
                       f"{row['fit_seconds']:>7.1f}s  "
@@ -286,7 +290,7 @@ def run_forecast(man, src, frame, date_col, ref_factory, quiet=False,
                       flush=True)
 
     _report_axis_coverage(man, rows)
-    return rows
+    return rows, runs
 
 
 def _report_axis_coverage(man, rows) -> None:
@@ -526,12 +530,12 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
     # and ranked separately: a simulation and a forecast are different
     # problems on the same record, and a single leaderboard across both
     # would compare numbers that do not mean the same thing.
-    forecast_rows = []
+    forecast_rows, forecast_runs = [], {}
     if man.forecast is not None:
         print("\n== forecast ==")
-        forecast_rows = run_forecast(man, src, frame, date_col, ref_factory,
-                                     quiet=quiet, families=families,
-                                     customs=customs)
+        forecast_rows, forecast_runs = run_forecast(
+            man, src, frame, date_col, ref_factory,
+            quiet=quiet, families=families, customs=customs)
 
     # -- rank --------------------------------------------------------------- #
     df = pd.DataFrame(rows)
@@ -563,6 +567,14 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
             man, ranked, groups, tx, describe=desc,
             extra_uses=extra_uses))
         print(f"   wrote {out}  ({out.stat().st_size / 1024:.0f} KB)")
+        if forecast_runs and extra_uses.get("forecast") is not None:
+            fpath = out.parent / (out.stem + ".forecast.json")
+            fout = ex.write(fpath, ex.build_forecast_series(
+                man, extra_uses["forecast"], forecast_runs,
+                pd.Timestamp(man.windows.select_end, tz=man.timezone)))
+            print(f"   wrote {fout}  "
+                  f"({fout.stat().st_size / 1024:.0f} KB, forecast traces)")
+
         if traces:
             spath = out.parent / (out.stem + ".series.json")
             sout = ex.write(spath, ex.build_series(
