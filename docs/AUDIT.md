@@ -188,9 +188,12 @@ identifies the code only if the working tree matched it.
 
 ## What remains
 
-1. **No skill-floor check.** A project with a weak reference gets inflated
-   skill silently. The framework should report what a constant predictor
-   scores against the chosen reference.
+1. ~~No skill-floor check.~~ **Done.** `rashomon.scoring.skill_floor`
+   reports what a trivial predictor scores against the chosen reference,
+   the runner warns when it is above 0.05, and the page says so in the
+   footnote that names the reference. All three example benches measure a
+   floor of exactly **0.000** -- every reference beats both a constant and
+   persistence, so no published skill number is inflated.
 2. **Interval calibration varies 46%–100%** and only the median is visible.
 3. **`coverage` is overloaded** across the two halves.
 4. **Simulation `vs_leader` is computed but not yet in the published

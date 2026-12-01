@@ -139,7 +139,8 @@ def _reference_label(man, spec: str) -> str:
 
 def build_payload(man, ranked: pd.DataFrame, groups: dict[str, list[str]],
                   taxonomy, describe: dict | None = None,
-                  extra_uses: dict | None = None) -> dict:
+                  extra_uses: dict | None = None,
+                  skill_floor: dict | None = None) -> dict:
     """The whole bench.json, from a manifest and one ranked run."""
     windows = {
         "train_end": man.windows.train_end,
@@ -201,6 +202,11 @@ def build_payload(man, ranked: pd.DataFrame, groups: dict[str, list[str]],
                 or (man.reference or {}).get("plugin", ""))}
                if man.forecast else {}),
         },
+        # What a trivial predictor scores against this bench's reference.
+        # Carried so the page can calibrate every accuracy number it shows:
+        # a skill score's zero is wherever the reference sits, and that is
+        # not always zero.
+        "skill_floor": skill_floor or {},
         "provenance": pv.stamp(seed=0),
         "uses": {
             "simulation": {

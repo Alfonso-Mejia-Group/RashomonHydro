@@ -68693,5 +68693,14 @@
  "reference_label": {
   "simulation": "an hour-of-year climatology",
   "forecast": "persistence (the last value before the forecast)"
+ },
+ "skill_floor": {
+  "floor": 0.0,
+  "by": "constant (train mean)",
+  "scores": {
+   "constant (train mean)": 0.0,
+   "persistence": 0.0
+  },
+  "verdict": "ok"
  }
 }

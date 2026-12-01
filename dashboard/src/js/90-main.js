@@ -40,6 +40,20 @@
             || (B.DATA.reference_label || {}).simulation
             || "a reference baseline") +
       ", built from the training window " +
+      // A skill score's zero is wherever the reference sits, which is not
+      // always zero. Where a trivial predictor already beats the reference,
+      // every number on this page carries that much free head start, and a
+      // reader has no way to know without being told.
+      ((B.DATA.skill_floor && B.DATA.skill_floor.verdict === "weak")
+        ? "<b> — but a " + B.esc(B.DATA.skill_floor.by) + " already scores "
+          + B.DATA.skill_floor.floor.toFixed(3)
+          + " against it, so every skill number here is inflated by about "
+          + "that much and zero does not mean no skill.</b> "
+        : (B.DATA.skill_floor && B.DATA.skill_floor.floor !== undefined
+           ? " (a trivial predictor scores "
+             + B.DATA.skill_floor.floor.toFixed(3) + " against it, so zero "
+             + "means no skill) "
+           : "")) +
       "only. The scores shown, and the ranking, are measured on the <b>selection</b> window; the held-out window " +
       "is read once afterwards and appears as the confirmation block on the recommendation. Keeping them apart " +
       "is the point — ranking every candidate on the same data used to report the winner returns a maximum, not " +

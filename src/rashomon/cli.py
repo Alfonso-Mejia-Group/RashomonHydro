@@ -389,6 +389,7 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
 
     ref_factory = _resolve_reference(man)
     customs = _custom_metrics(man)
+    floor_report: dict = {}
     if customs and not quiet:
         for spec, d in customs:
             print(f"  plugin   {spec.name}  [{d['kind']}]  {spec.plugin}")
@@ -441,6 +442,32 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
 
         ref_fn = (ref_factory(tr_fit, man.target, date_col)
                   if ref_factory else None)
+
+        # What a model that knows nothing scores against this reference.
+        # Computed once, on the first feature set to be evaluated, because
+        # it is a property of the REFERENCE and the window -- not of any
+        # candidate. If it is materially above zero, every accuracy number
+        # on this bench carries the same free head start.
+        if not floor_report:
+            _ref_te = (ref_fn(te_sc) if ref_fn
+                       else sc.climatology_baseline(
+                           tr_fit, man.target, date_col)(te_sc))
+            floor_report = sc.skill_floor(tr_fit, te_sc, man.target,
+                                          _ref_te, date_col) or {}
+            if floor_report:
+                f, verdict = floor_report["floor"], floor_report["verdict"]
+                if verdict == "ok":
+                    print(f"  skill floor {f:+.3f} ({floor_report['by']}) "
+                          f"-- the reference beats a trivial predictor")
+                else:
+                    print(f"  WARNING  skill floor is {f:+.3f}, reached by "
+                          f"{floor_report['by']}.")
+                    print(f"           A model that knows nothing scores "
+                          f"{f:.3f} against this reference, so every skill")
+                    print(f"           number below is inflated by roughly "
+                          f"that much. The reference is too weak to")
+                    print(f"           measure against; zero on this bench "
+                          f"does not mean no skill.")
 
         print(f"  {gname}: {len(cols)} features, {len(tr_fit):,} train / "
               f"{len(sel_sc):,} select / {len(te_sc):,} holdout rows", flush=True)
@@ -606,7 +633,7 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
             extra_uses["forecast"] = franked
         out = ex.write(export, ex.build_payload(
             man, ranked, groups, tx, describe=desc,
-            extra_uses=extra_uses))
+            extra_uses=extra_uses, skill_floor=floor_report))
         print(f"   wrote {out}  ({out.stat().st_size / 1024:.0f} KB)")
         if forecast_runs and extra_uses.get("forecast") is not None:
             fpath = out.parent / (out.stem + ".forecast.json")

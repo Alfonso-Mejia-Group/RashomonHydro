@@ -392,3 +392,56 @@ def persistence_baseline(train: pd.DataFrame, target: str,
 
 
 persistence_baseline.kind = "reference"
+
+
+def skill_floor(train: pd.DataFrame, test: pd.DataFrame, target: str,
+                reference: np.ndarray, date_col: str = "date") -> dict:
+    """What a model that knows NOTHING scores against this reference.
+
+    A skill score is a ratio, so its zero is wherever the reference sits --
+    not at zero. If the reference is weaker than a constant, then predicting
+    that constant beats it and scores well above zero while knowing nothing,
+    and every candidate inherits the same free head start.
+
+    Measured on a synthetic fixture whose reference was noise, a model
+    fitted on SHUFFLED labels scored 0.296, and a constant scored 0.296
+    against the same reference. On the reservoir record the same check
+    returns 0.000, because an hour-of-year climatology is a strong reference
+    for a seasonal quantity. Both numbers are worth having; only one of them
+    is reassuring, and nothing in the framework used to report either.
+
+    Returns the floor, which trivial predictor reached it, and a verdict:
+
+        ok        the reference beats every trivial predictor
+        weak      a trivial predictor scores materially above zero, so
+                  every skill number on this bench is inflated by roughly
+                  that much
+    """
+    obs = test[target].to_numpy(dtype="float64")
+    ref = np.asarray(reference, dtype="float64")
+    hist = train[[date_col, target]].dropna()
+    if hist.empty or not np.isfinite(obs).any():
+        return {}
+
+    trivial: dict[str, np.ndarray] = {
+        # The cheapest thing anyone could do.
+        "constant (train mean)": np.full(len(obs), float(hist[target].mean())),
+        # Harder to beat than it sounds on a slow-moving quantity.
+        "persistence": persistence_baseline(train, target, date_col)(test),
+    }
+    scores = {k: level_skill(v, obs, ref) for k, v in trivial.items()}
+    scores = {k: v for k, v in scores.items() if np.isfinite(v)}
+    if not scores:
+        return {}
+
+    best = max(scores, key=scores.get)
+    floor = float(scores[best])
+    return {
+        "floor": round(floor, 4),
+        "by": best,
+        "scores": {k: round(float(v), 4) for k, v in scores.items()},
+        # 0.05 is a judgement, and a lenient one: a reference handing every
+        # candidate five points of free skill is already misleading, and
+        # anything above that is not a reference, it is a handicap.
+        "verdict": "ok" if floor <= 0.05 else "weak",
+    }

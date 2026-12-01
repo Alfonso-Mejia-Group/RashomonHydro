@@ -128,11 +128,17 @@ def resolve_metric(plugin: str) -> dict:
 
     obj = _entry_point("rashomon.metrics", plugin) or _import_path(plugin)
     kind = getattr(obj, "kind", None)
-    if kind not in ("prediction", "model", "assigned"):
+    # "reference" belongs here. The builtin table already contains
+    # reference-kind entries (hour_of_year_climatology, persistence), so
+    # this list rejected for third parties exactly what it shipped itself --
+    # a project could use the built-in climatology but not its own
+    # baseline, which is the opposite of the intended asymmetry.
+    if kind not in ("prediction", "model", "assigned", "reference"):
         raise PluginError(
             f"{plugin!r}: a metric plugin must declare kind as one of "
-            f"'prediction', 'model' or 'assigned'; got {kind!r}. The kind "
-            f"decides how it is called and cannot be guessed.")
+            f"'prediction', 'model', 'assigned' or 'reference'; got "
+            f"{kind!r}. The kind decides how it is called and cannot be "
+            f"guessed.")
     return {"kind": kind, "impl": plugin, "callable": obj,
             "doc": (getattr(obj, "__doc__", "") or "").strip().split("\n")[0]}
 
