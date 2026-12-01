@@ -149,3 +149,23 @@ def test_summarise_counts_the_ties():
                              "bad": (t, bad)}, "lead", draws=300)
     text = unc.summarise(v)
     assert "1 of 2" in text and "NOT distinguishable" in text
+
+
+def test_a_verdict_reports_how_much_evidence_it_rests_on():
+    """A reader shown "tied" is entitled to know what the verdict cost.
+
+    85 effective observations and 4,501 raw ones are different claims, and a
+    chip reading "tied with leader" with no n behind it invites the stronger
+    reading. The page prints these, so they have to be there.
+    """
+    t, e = _resid(seed=0)
+    _, other = _resid(seed=21, scale=1.3)
+    v = unc.leader_verdicts({"lead": (t, e), "other": (t, other)},
+                            "lead", draws=400)
+    got = v["other"]
+    for key in ("delta_vs_leader", "lo", "hi", "distinguishable",
+                "n_paired", "block", "n_eff"):
+        assert key in got, f"verdict omits {key}"
+    assert got["block"] > 1, "a block of 1 would be an iid bootstrap"
+    assert got["n_eff"] == pytest.approx(got["n_paired"] / got["block"], rel=0.02)
+    assert got["n_eff"] < got["n_paired"], "autocorrelation must cost something"

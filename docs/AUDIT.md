@@ -232,8 +232,25 @@ identifies the code only if the working tree matched it.
    of 95%, because the held-out window is 2.21x harder than the training
    record and no block of the training period contains that information.
 4. **`coverage` is overloaded** across the two halves.
-5. **Simulation `vs_leader` is computed but not yet in the published
-   `bench.json`** — script 11 needs a re-run to carry it.
+5. ~~Simulation `vs_leader` is computed but not in the published
+   `bench.json`.~~ **Wired.** `scripts/19_simulation_distinguishability.py`
+   reads the held-out traces from `series.json`, runs the paired
+   bootstrap and merges the verdict into the simulation half. The page
+   now marks **27 of 63** compared candidates as not distinguishable from
+   the leader (43%), with the effective sample size in the tooltip.
+
+   Note this was never a re-run of script 11, as this list previously
+   said — script 11 does not compute the verdict and never did. The claim
+   went in unchecked and stood until someone tried it.
+
+   The exported trace is decimated (every third hour), so the test runs
+   on ~1,500 paired rows of 4,501. Checked rather than assumed: thinning
+   it further flips 1 verdict of 62 at x2 and 2 of 63 at x3, the leader
+   never changes, and **every flip runs distinguishable → tied**. Losing
+   rows widens an interval, so decimation can call two models tied that
+   the full record would separate; it cannot manufacture a distinction.
+   That is the conservative direction for a claim that the evidence does
+   not support an ordering.
 
 ## A note on the audit itself
 

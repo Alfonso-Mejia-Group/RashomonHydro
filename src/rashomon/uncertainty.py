@@ -154,6 +154,13 @@ def leader_verdicts(residuals: dict, leader_id: str, draws: int = 2000,
             # reaches zero and therefore cannot exclude it.
             "distinguishable": bool(lo > 0 or hi < 0),
             "n_paired": int(n),
+            # The block length and the number of blocks the interval was
+            # actually built from. A reader shown "tied" is entitled to know
+            # how much evidence that verdict rests on: 4,501 paired hours at
+            # this correlation are worth about 85 independent ones, and a
+            # verdict from 85 is a different claim from a verdict from 4,501.
+            "block": int(block),
+            "n_eff": round(n / block, 1),
         }
     return out
 

@@ -58,12 +58,18 @@
     if (!v) return null;
     if (v.is_leader) return { kind: "leader", text: "leader" };
     if (v.distinguishable === undefined) return null;
+    // The unit differs by half: the forecast half resamples whole ORIGINS,
+    // the simulation half pairs HOURS. Naming the wrong one would misdescribe
+    // the evidence, and "effective n ~ 85" means something quite different
+    // from 85 forecasts than from 85 hours.
+    const unit = v.unit || "origins";
+    const n = v.n_origins != null ? v.n_origins : v.n_paired;
     return v.distinguishable
       ? null                                  // clearly behind; the RMSE says so
       : { kind: "tied", text: "tied with leader",
-          title: "paired bootstrap over origins: 95% CI ["
+          title: "paired bootstrap over " + unit + ": 95% CI ["
                  + v.ci_lo + ", " + v.ci_hi + "] straddles zero, effective n ~ "
-                 + v.effective_n + " from " + v.n_origins + " origins" };
+                 + v.effective_n + " from " + n + " " + unit };
   }
 
   B.normWeights = function normWeights(obj, keys) {
