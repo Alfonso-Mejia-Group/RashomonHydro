@@ -37,8 +37,18 @@
       pool.forEach(c => {
         const raw = c[m.name];
         let s;
+        // Missing is missing, whether nobody has it or only this candidate
+        // does. 0.5 is not neutral, it is a claim of "average": a candidate
+        // that would have scored 0.9 is penalised by it and one that would
+        // have scored 0.1 is rewarded, neither for any reason. On this
+        // bench drift_robustness is unavailable for 46% of candidates, so
+        // the number it replaced was most of an axis for most of the field.
+        //
+        // The axis average below renormalises over the metrics a candidate
+        // actually has, so nothing is dropped -- which is what the 0.5 was
+        // protecting against -- and nothing is invented.
         if (unmeasured) s = undefined;
-        else if (raw === null || raw === undefined || !isFinite(raw)) s = 0.5;
+        else if (raw === null || raw === undefined || !isFinite(raw)) s = undefined;
         else if (m.native) s = Math.min(1, Math.max(0, m.higher_is_better ? raw : 1 - raw));
         else if (!vals.length || Math.abs(hi - lo) < 1e-12) s = 1;
         else { const t = (raw - lo) / (hi - lo); s = m.higher_is_better ? t : 1 - t; }

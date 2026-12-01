@@ -47,6 +47,9 @@ def _split_label(label: str) -> tuple[str, int, str]:
 
 def candidate_rows(ranked: pd.DataFrame, groups: dict[str, list[str]]) -> list[dict]:
     """The ranked frame as the dashboard's candidate records."""
+    # How much of each axis was actually measured for this candidate,
+    # carried so the page can qualify a score rather than present a
+    # partially-measured axis as though it were whole.
     def clean(v: Any) -> Any:
         if isinstance(v, (pd.Timestamp,)):
             return str(v)

@@ -203,24 +203,40 @@ def _to_unit(series: pd.Series, higher_is_better: bool, native: bool,
     scored, but against the range of the models actually in contention. Pass
     None to use the series itself.
 
-    Undefined values score neutral (0.5) rather than propagating NaN, which
-    would silently drop the candidate rather than rank it.
+    Undefined values stay NaN. They used to be filled with 0.5 "neutral",
+    on the reasoning that propagating NaN would drop the candidate from the
+    ranking -- a real concern, and solved in the wrong place.
+
+    0.5 is not neutral, it is a claim: average. On this project's own bench
+    drift_robustness is unavailable for 46% of candidates and
+    input_loss_robustness for 39%, with 39% missing both, so two thirds of
+    those candidates' maintainability score was a number nobody measured,
+    sitting beside candidates whose score was real. A candidate that would
+    have scored 0.9 is penalised by it and one that would have scored 0.1
+    is rewarded, neither for any reason.
+
+    `score` now renormalises each axis over the metrics a candidate
+    actually has, so nothing is dropped and nothing is invented.
     """
     s = pd.to_numeric(series, errors="coerce").astype("float64")
     if native:
         out = s if higher_is_better else 1.0 - s
-        return out.clip(0.0, 1.0).fillna(0.5)
+        return out.clip(0.0, 1.0)
 
     b = s if basis is None else pd.to_numeric(basis, errors="coerce").astype("float64")
     finite = b[np.isfinite(b)]
     if finite.empty:
-        return pd.Series(np.full(len(s), 0.5), index=s.index)
+        # Nothing to scale against: the metric was not measured for anyone
+        # here, so it contributes nothing rather than 0.5 for everyone.
+        return pd.Series(np.nan, index=s.index)
     lo, hi = finite.min(), finite.max()
     if np.isclose(lo, hi):
-        return pd.Series(np.ones(len(s)), index=s.index)
+        # Every candidate identical on this metric. It separates nobody, so
+        # 1.0 for all is as good as any constant -- but a NaN input is still
+        # a missing measurement and must not be handed a score.
+        return pd.Series(np.where(np.isfinite(s), 1.0, np.nan), index=s.index)
     scaled = (s - lo) / (hi - lo)
-    out = scaled if higher_is_better else 1.0 - scaled
-    return out.fillna(0.5)
+    return scaled if higher_is_better else 1.0 - scaled
 
 
 def score(candidates: pd.DataFrame, preferences: Preferences) -> pd.DataFrame:
@@ -265,16 +281,49 @@ def score(candidates: pd.DataFrame, preferences: Preferences) -> pd.DataFrame:
         weights = preferences.normalised_metric_weights(axis, active)
         axis_score = pd.Series(0.0, index=df.index)
         used = 0.0
+        # Renormalise over the metrics each candidate actually HAS, rather
+        # than filling a missing one with 0.5.
+        #
+        # 0.5 is not neutral, it is a claim: "average". On this bench
+        # drift_robustness is unavailable for 46% of candidates and
+        # input_loss_robustness for 39%, and 39% are missing both -- so
+        # two thirds of their maintainability score was a number nobody
+        # measured, presented beside candidates whose score was real.
+        # A candidate that would have scored 0.9 is penalised by it and one
+        # that would have scored 0.1 is rewarded, neither for any reason.
+        #
+        # Scoring the axis on what is measured keeps every candidate in the
+        # ranking -- which is what the 0.5 was for -- without inventing the
+        # missing values.
+        weight_sum = pd.Series(0.0, index=df.index)
         for name, w in weights.items():
             col = f"{name}_score"
             if col not in df.columns or df[col].isna().all():
                 continue
-            axis_score = axis_score + w * df[col].fillna(0.5)
+            present = df[col].notna()
+            axis_score = axis_score + w * df[col].fillna(0.0) * present
+            weight_sum = weight_sum + w * present
             used += w
-        axis_score = axis_score / used if used > 0 else pd.Series(np.nan, index=df.index)
+        axis_score = axis_score.where(weight_sum > 0) / weight_sum.where(weight_sum > 0)
         df[f"{axis}_score"] = axis_score
-        overall = overall + axis_w[axis] * axis_score.fillna(0.5)
+        df[f"{axis}_metrics_used"] = weight_sum.round(4)
 
+    # The same rule one level up: an axis nothing could measure is dropped
+    # and the remaining weights renormalised, not filled with 0.5. This
+    # matched the dashboard's behaviour only after the dashboard was fixed;
+    # for a while the exporter and the page ranked the same candidates
+    # differently under the same declared weights, which is the worst kind
+    # of disagreement because neither looks wrong on its own.
+    wsum = pd.Series(0.0, index=df.index)
+    overall = pd.Series(0.0, index=df.index)
+    for axis in AXES:
+        col = df.get(f"{axis}_score")
+        if col is None:
+            continue
+        present = col.notna()
+        overall = overall + axis_w[axis] * col.fillna(0.0) * present
+        wsum = wsum + axis_w[axis] * present
+    overall = overall.where(wsum > 0) / wsum.where(wsum > 0)
     df["overall_score"] = overall
     df.loc[~df.eligible, "overall_score"] = np.nan
     # kind="stable" is not cosmetic. Exact ties happen -- four candidates share
