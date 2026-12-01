@@ -75,3 +75,4 @@ desktop.ini
 # tree and carry absolute paths from the machine they were made on.
 /raw/
 /wiki/
+/schema/
