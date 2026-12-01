@@ -25,6 +25,30 @@
     metric: {}
   };
 
+  // A function, not a one-off at boot: the reference a bench scores
+  // against can differ between its two halves -- a climatology suits a
+  // seasonal quantity and persistence suits a forecast -- so a footnote
+  // written once would name the wrong one after a single click.
+  B.renderFooter = function renderFooter() {
+    const w = B.DATA.windows || {};
+    document.getElementById("footer").innerHTML =
+      // The reference comes from the payload. Asserting a particular one in
+      // fixed text made the footnote false on any bench that chose another,
+      // which is most of them.
+      "Every metric is a skill score against " +
+      B.esc(((B.DATA.reference_label || {})[B.state.use])
+            || (B.DATA.reference_label || {}).simulation
+            || "a reference baseline") +
+      ", built from the training window " +
+      "only. The scores shown, and the ranking, are measured on the <b>selection</b> window; the held-out window " +
+      "is read once afterwards and appears as the confirmation block on the recommendation. Keeping them apart " +
+      "is the point — ranking every candidate on the same data used to report the winner returns a maximum, not " +
+      "a measurement. Evaluation stops at " + B.esc(w.test_end) +
+      (w.test_end_reason ? " — " + B.esc(w.test_end_reason) : "") +
+      " Scores are relative to the candidates shown: 1 means best in this pool, " +
+      "not good in absolute terms. Weighting re-ranks; it never refits.";
+  };
+
   B.boot = function (data, series, fcseries) {
     B.DATA = data;
 
@@ -134,6 +158,7 @@
       // and silently claimed an axis was scored when it was not.
       B.buildAxisWeights();
       B.buildMetricWeights();
+      B.renderFooter();
       B.render();
     });
     document.getElementById("window-seg").addEventListener("click", e => {
@@ -179,15 +204,7 @@
       "<span><b>held out</b> " + B.esc(w.test_start) + " → " + B.esc(w.test_end) + "</span>" +
       "<span><b>acceptance</b> " + B.DATA.acceptance_mse + " MSE</span>";
 
-    document.getElementById("footer").innerHTML =
-      "Every metric is a skill score against an hour-of-year climatology baseline built from the training window " +
-      "only. The scores shown, and the ranking, are measured on the <b>selection</b> window; the held-out window " +
-      "is read once afterwards and appears as the confirmation block on the recommendation. Keeping them apart " +
-      "is the point — ranking every candidate on the same data used to report the winner returns a maximum, not " +
-      "a measurement. Evaluation stops at " + B.esc(w.test_end) +
-      (w.test_end_reason ? " — " + B.esc(w.test_end_reason) : "") +
-      " Scores are relative to the candidates shown: 1 means best in this pool, " +
-      "not good in absolute terms. Weighting re-ranks; it never refits.";
+    B.renderFooter();
 
     B.buildAxisWeights();
     B.buildMetricWeights();

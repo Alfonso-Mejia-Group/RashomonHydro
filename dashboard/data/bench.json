@@ -68689,5 +68689,9 @@
    "matplotlib": "3.9.2"
   },
   "seed": 0
+ },
+ "reference_label": {
+  "simulation": "an hour-of-year climatology",
+  "forecast": "persistence (the last value before the forecast)"
  }
 }

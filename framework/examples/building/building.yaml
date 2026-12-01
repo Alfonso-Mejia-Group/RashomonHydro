@@ -103,10 +103,15 @@ windows:
   select_end: "2023-07-01"
   test_end:   "2023-12-31"
   test_end_reason: >-
-    The end of the record. Note that the badge-reader regime change falls at
-    2023-07-01, the START of the held-out window, so a model that leans on
-    that sensor cannot discover the problem from anything it is fitted on.
-    That placement is the experiment, not an accident of the calendar.
+    The end of the record. The badge-reader regime change falls at
+    2023-10-01, PART-WAY THROUGH the held-out window, and that placement is
+    the experiment rather than an accident of the calendar. A model leaning
+    on that sensor is accurate until it abruptly is not, so its error over
+    the window stays respectable while its drift score collapses -- a model
+    you would pick on accuracy and regret operating. Putting the break at
+    the start of the window instead was tried and is a weaker example: the
+    sensor is then simply wrong throughout, the model loses on accuracy
+    alone, and nothing about three axes is needed to see it.
 
 transformations:
   moving_average_hours: [24, 168]
