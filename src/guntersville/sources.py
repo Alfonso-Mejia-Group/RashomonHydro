@@ -74,11 +74,11 @@ class TaildeckSource:
     def _require_data() -> None:
         """Fail with an explanation rather than a FileNotFoundError.
 
-        A clone of this repository does NOT contain the reservoir record, and
-        that is not an oversight to be fixed by downloading something:
-        whether the TVA / Browns Ferry gage series may be redistributed at
-        all is an open question, so it is not committed and no fetch script
-        is offered.
+        A clone of this repository does NOT contain the reservoir record.
+        The data is public; it is simply not committed, because it is large
+        and a git repository is a poor distribution channel for someone
+        else's record. There is no fetch script yet, which is a gap rather
+        than a policy -- the appliances example has one and this could.
 
         Without this check the first thing a new reader sees is a traceback
         ending in a CSV filename they have never heard of, which reads as a
@@ -97,12 +97,12 @@ class TaildeckSource:
             "not shipped with this repository.\n\n"
             f"  missing from {Path(cfg.RESERVOIR_CSV).parent}:\n"
             f"       {names}\n\n"
-            "  These are TVA / Browns Ferry gage series. Whether they "
-            "may be\n  redistributed is unresolved, so they are "
-            "deliberately absent rather\n  than merely forgotten, and "
-            "there is no fetch script.\n\n"
-            "  Two worked examples run without them, on data that can "
-            "be published:\n\n"
+            "  These are TVA / Browns Ferry gage series. The data is "
+            "public; it is\n  simply not committed here, because it is "
+            "large and a git repository\n  is a poor distribution channel "
+            "for someone else's record. There is\n  no fetch script yet, "
+            "which is a gap rather than a policy.\n\n"
+            "  Two worked examples run without them:\n\n"
             "    python -m rashomon.cli "
             "framework/examples/building/building.yaml\n"
             "        synthetic, no download, under a minute\n\n"
@@ -152,10 +152,12 @@ class TaildeckSource:
                 "depth_temps": str(cfg.DEPTH_TEMP_CSV),
                 "target": str(cfg.TW_CSV),
             },
-            # Unresolved, and recorded as unresolved rather than left blank:
-            # whether this record may be redistributed is an open question for
-            # the repository, and a describe() that implied otherwise would be
-            # the wrong place to find that out.
-            "licence": "TVA / BFN gage data -- redistribution UNRESOLVED",
+            # Public data. This said "redistribution UNRESOLVED" while the
+            # question was genuinely open, which was the right thing to
+            # record then and the wrong thing to leave standing once it was
+            # answered. A stale caveat is its own kind of inaccuracy: it
+            # tells a reader to be careful about something nobody is still
+            # worried about, and it devalues the caveats that are real.
+            "licence": "public data (TVA / Browns Ferry gage record)",
             "target_join": self.target_join,
         }

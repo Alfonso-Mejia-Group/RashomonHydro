@@ -166,8 +166,8 @@ wire into CI; the four scripts print human-readable reports of the same
 properties, which is what you want when one of them fails.
 
 Tests that need data an example does not ship **skip** rather than fail. The
-reservoir record is not redistributable and the appliances CSV is fetched on
-demand, so neither is present on a fresh clone — and a red suite there would
+reservoir record is not committed (it is public, but large) and the
+appliances CSV is fetched on demand, so neither is present on a fresh clone — and a red suite there would
 only teach a contributor to ignore red suites.
 
 ## Status
@@ -198,7 +198,16 @@ decisions.
 
 ## Licence
 
-MIT for the code. The examples' data is not ours and is not covered: see
-each example's `describe()` for provenance and terms. The reservoir data in
-particular is **not** redistributable as far as this repository is
-concerned, which is why it is not committed.
+MIT for the code, in [LICENSE](LICENSE). Copyright © 2026 Alfonso Mejia
+Group.
+
+The examples' data is not ours and the MIT grant does not reach it. Each
+adapter's `describe()` carries its own provenance and terms, and the second
+half of LICENSE summarises all three:
+
+- **Guntersville / Browns Ferry gage record** — public data. Not committed
+  here because it is large, and because a git repository is a poor
+  distribution channel for somebody else's record. Not for any restriction.
+- **UCI Appliances Energy Prediction** — CC BY 4.0, fetched by its own
+  script, attribution carried in the adapter and the fetcher.
+- **Synthetic building demand** — generated; no third-party rights.

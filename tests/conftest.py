@@ -6,8 +6,9 @@ should run on a fresh clone, before anyone has decided whether to
 you the package is broken is CI that fails for the wrong reason.
 
 A test that needs data the repository does not ship SKIPS rather than fails.
-The reservoir record is not redistributable and the appliances CSV is
-fetched on demand, so neither is present by default, and a red suite on a
+Neither the reservoir record nor the appliances CSV is committed -- the
+first because it is large, the second because it is fetched on demand -- so
+neither is present by default, and a red suite on a
 clean clone teaches a contributor to ignore red suites.
 """
 from __future__ import annotations
