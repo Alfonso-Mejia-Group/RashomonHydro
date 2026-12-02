@@ -7,7 +7,7 @@
     // Idempotent, and cheap: the charts are torn down and rebuilt on every
     // render, so the control has to be re-checked rather than attached once.
     if (B.attachExportButtons) B.attachExportButtons();
-    const { rows, metrics, aw, nExcluded, poolSize } = B.scoreAll();
+    const { rows, metrics, aw, poolSize } = B.scoreAll();
     const ranked = rows.filter(r => r.eligible);
 
     B.AXES.forEach(ax => {
@@ -18,9 +18,23 @@
       if (n) n.textContent = (B.state.metric[m.name] === undefined ? 1 : B.state.metric[m.name]).toFixed(1);
     });
 
+    // The summary used to read "N emit no distribution" for every exclusion,
+    // which was true for exactly as long as that was the only way to be
+    // excluded. Once the accuracy floor landed, the same sentence reported
+    // 181 floored simulation candidates as models without a predictive
+    // distribution -- a wrong statement carried by a right number, which is
+    // the hardest kind to notice. It is built from the reasons now.
+    const why = new Map();
+    rows.filter(r => !r.eligible).forEach(r => {
+      const k = r.ineligible_reason || "excluded";
+      why.set(k, (why.get(k) || 0) + 1);
+    });
+    const parts = [...why.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([k, n]) => n + " " + k);
     document.getElementById("pool-meta").textContent =
       ranked.length + " of " + poolSize + " candidates ranked" +
-      (nExcluded ? " · " + nExcluded + " emit no distribution" : "");
+      (parts.length ? " · " + parts.join(" · ") : "");
 
     B.renderRecommendation(ranked, metrics, aw);
     B.renderRunners(ranked);

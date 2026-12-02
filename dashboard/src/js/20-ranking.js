@@ -130,17 +130,24 @@
       // have to each remember to guard -- a forgotten guard throws, and a
       // throw inside render() blanks every panel below it.
       const hasSkill = skilled(c);
-      const ok = (B.state.out === "probabilistic"
-                  ? c.is_probabilistic === true : true)
-                 && hasSkill && overall !== null;
+      const emitsRequired = B.state.out === "probabilistic"
+        ? c.is_probabilistic === true : true;
+      const ok = emitsRequired && hasSkill && overall !== null;
       return {
         c, ms, axisScores,
         overall: ok ? overall : null,
         eligible: ok,
-        ineligible_reason: !hasSkill
-          ? ("no skill over the reference (" + B.fmt(floor, 2) + " floor)")
-          : overall === null
-            ? "no declared metric could be measured for this candidate" : ""
+        // Every exclusion names its own cause. The probabilistic branch was
+        // missing while it was the ONLY cause there could be, so the summary
+        // line could hard-code it and still be true. The accuracy floor ended
+        // that: the counts are now a mixture, and a row excluded for emitting
+        // no distribution was carrying an empty string.
+        ineligible_reason: !emitsRequired
+          ? "emit no predictive distribution"
+          : !hasSkill
+            ? ("score no better than the reference (" + B.fmt(floor, 2) + " floor)")
+            : overall === null
+              ? "have no declared metric that could be measured" : ""
       };
     });
 
