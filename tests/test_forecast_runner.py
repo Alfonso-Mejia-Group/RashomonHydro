@@ -141,7 +141,7 @@ def test_backtest_returns_one_row_per_origin_and_lead(record):
     assert set(["origin", "lead_hour", "valid_time", "predicted",
                 "observed"]) <= set(res.columns)
     assert res.origin.nunique() <= 4
-    assert "coverage" in res.attrs
+    assert "rows_verified" in res.attrs
 
 
 def test_persistence_scores_exactly_zero_against_itself(record):
@@ -229,3 +229,116 @@ def test_errors_are_reported_by_lead_band():
     assert (scored["rmse_by_band"]["0-6h"]
             < scored["rmse_by_band"]["6-12h"]
             < scored["rmse_by_band"]["12-24h"])
+
+
+# --------------------------------------------------------------------------- #
+# What the row-completeness figure is called (AUDIT item 4)
+# --------------------------------------------------------------------------- #
+
+def test_row_completeness_is_not_called_coverage(record):
+    """Two different questions must not share a word in one payload.
+
+    `measured_coverage` on the simulation half is the fraction of
+    observations inside a nominal 95% band. This is the fraction of
+    (origin, lead) rows that had a verifying observation at all. A reader
+    who sees "coverage 0.84" on a forecast row and thinks the band is badly
+    calibrated has been misled by the key, not by the number.
+    """
+    origins = fx.operational_origins(record.date, 24, 48, 12)[:4]
+    f = fx.build_frame(record, "date", "y", origins, 12)
+    res = fx.backtest(_Persistence(), f, [], origins, target="y")
+    assert "rows_verified" in res.attrs
+    assert "coverage" not in res.attrs, (
+        "the old spelling must not linger beside the new one")
+
+
+# --------------------------------------------------------------------------- #
+# Auditability on the forecast half (AUDIT item 7)
+# --------------------------------------------------------------------------- #
+
+class _Card:
+    """A model card, reduced to the one thing the metrics need."""
+
+    def __init__(self, factory):
+        self.factory = factory
+
+
+class _Arch:
+    def __init__(self, n_models=1, **declared):
+        self.n_models = n_models
+        for k, v in declared.items():
+            setattr(self, k, v)
+
+
+def _ridge_card():
+    from sklearn.linear_model import Ridge
+    return _Card(lambda: Ridge())
+
+
+def test_a_fitting_architecture_takes_its_auditability_from_the_card():
+    """Neither metric needs a fit -- both are judgements about the family."""
+    from rashomon.cli import _forecast_auditability
+    out = _forecast_auditability(_Arch(n_models=1), _ridge_card(), 1, 8)
+    assert out["reproducibility"] == 1.0
+    assert 0.0 < out["structural_transparency"] <= 1.0
+
+
+def test_an_architecture_that_fits_nothing_gets_nothing_from_the_card():
+    """The runner crosses every architecture with every learner.
+
+    `Ridge/persistence` and `Huber/persistence` are the same model, because
+    persistence ignores the learner. Reading the card would credit a
+    zero-parameter rule with Ridge's transparency and give one model two
+    scores.
+    """
+    from rashomon.cli import _forecast_auditability
+    out = _forecast_auditability(_Arch(n_models=0), _ridge_card(), 0, 8)
+    assert out["reproducibility"] != out["reproducibility"], "NaN, not a guess"
+    assert out["structural_transparency"] != out["structural_transparency"]
+
+
+def test_crossing_one_rule_with_two_learners_scores_it_identically():
+    from rashomon.cli import _forecast_auditability
+    from sklearn.linear_model import HuberRegressor, Ridge
+    a = _forecast_auditability(_Arch(n_models=0), _Card(lambda: Ridge()), 0, 8)
+    b = _forecast_auditability(_Arch(n_models=0),
+                               _Card(lambda: HuberRegressor()), 0, 8)
+    assert a == b or all(v != v for v in list(a.values()) + list(b.values()))
+
+
+def test_an_architecture_may_declare_what_it_knows_about_itself():
+    """`assigned_per_family` is the sanctioned route, not a workaround."""
+    from rashomon.cli import _forecast_auditability
+    out = _forecast_auditability(
+        _Arch(n_models=0, reproducibility=1.0, structural_transparency=1.0),
+        None, 0, 8)
+    assert out == {"reproducibility": 1.0, "structural_transparency": 1.0}
+
+
+def test_a_declaration_beats_the_card():
+    from rashomon.cli import _forecast_auditability
+    out = _forecast_auditability(_Arch(n_models=1, reproducibility=0.25),
+                                 _ridge_card(), 1, 8)
+    assert out["reproducibility"] == 0.25, "the architecture knows best"
+    assert out["structural_transparency"] > 0, "the undeclared one still falls back"
+
+
+def test_feature_attribution_is_left_unmeasured_rather_than_invented():
+    """A rolling-origin backtest has one fitted model per refit, not one.
+
+    The last is a defensible choice and so is none; filling the axis with a
+    number is how an unmeasured quantity becomes a ranked one.
+    """
+    from rashomon.cli import _forecast_auditability
+    out = _forecast_auditability(_Arch(n_models=1), _ridge_card(), 1, 8)
+    assert "feature_attribution" not in out
+
+
+def test_a_card_that_cannot_be_built_does_not_take_the_run_down():
+    from rashomon.cli import _forecast_auditability
+
+    def explode():
+        raise RuntimeError("no estimator here")
+
+    out = _forecast_auditability(_Arch(n_models=1), _Card(explode), 1, 8)
+    assert all(v != v for v in out.values()), "unmeasured, not fatal"

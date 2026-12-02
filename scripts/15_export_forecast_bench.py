@@ -261,7 +261,8 @@ def _score_into(row: dict, series: dict, idx: int, arch, frame, features,
         for k, v in m.items():
             row[prefix + k] = (None if v is None or not np.isfinite(v)
                                else round(float(v), 5))
-        row[prefix + "coverage"] = round(float(res.attrs.get("coverage", 1.0)), 4)
+        row[prefix + "rows_verified"] = round(
+            float(res.attrs.get("rows_verified", 1.0)), 4)
         if res.empty:
             continue
 
@@ -289,7 +290,7 @@ def _score_into(row: dict, series: dict, idx: int, arch, frame, features,
         # that the evidence thins with lead.
         full = (res.origin.nunique() or 1)
         cov_lead = (res.groupby("lead_hour").origin.nunique() / full)
-        row[prefix + "coverage_by_lead"] = {
+        row[prefix + "rows_verified_by_lead"] = {
             int(k): round(float(v), 3) for k, v in cov_lead.items()}
 
         # MEASURED coverage of the nominal 95% band. Reported rather than

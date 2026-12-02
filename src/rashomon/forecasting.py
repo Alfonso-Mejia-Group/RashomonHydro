@@ -271,8 +271,8 @@ def backtest(architecture, frame: pd.DataFrame, features: list,
 
     Rows missing a predictor at issue time are COUNTED, not imputed: filling
     the forcing would invent the signal the model is being asked to use. The
-    count rides on the result as `coverage`, because a design scored on 90% of
-    its leads is not comparable to one scored on all of them.
+    count rides on the result as `rows_verified`, because a design scored on
+    90% of its leads is not comparable to one scored on all of them.
     """
     results = []
     model = None
@@ -344,5 +344,11 @@ def backtest(architecture, frame: pd.DataFrame, features: list,
                                       "predicted", "observed", "error"]))
     out.attrs["skipped_rows"] = skipped
     total = len(out) + skipped
-    out.attrs["coverage"] = (len(out) / total) if total else 0.0
+    # NOT `coverage`. That word already means the fraction of observations
+    # inside a nominal interval on the simulation half (`measured_coverage`),
+    # and a payload carrying both under names that differ by a prefix invites
+    # exactly the reading it should prevent: a forecast row at "coverage 0.84"
+    # looks like a badly calibrated band when it means a sixth of the horizon
+    # had no verifying observation. Different question, different word.
+    out.attrs["rows_verified"] = (len(out) / total) if total else 0.0
     return out

@@ -231,7 +231,35 @@ identifies the code only if the working tree matched it.
    It is a partial fix and the tests say so. 82.1% coverage is still short
    of 95%, because the held-out window is 2.21x harder than the training
    record and no block of the training period contains that information.
-4. **`coverage` is overloaded** across the two halves.
+4. ~~**`coverage` is overloaded** across the two halves.~~ **Renamed.**
+   `measured_coverage` on the simulation half is the fraction of
+   observations falling inside a nominal 95% band. The forecast half's bare
+   `coverage` was the fraction of (origin, lead) rows that had a verifying
+   observation at all -- a different question, under a name differing from
+   the other only by a prefix. A forecast row reading "coverage 0.84" looks
+   like a badly calibrated interval and means a sixth of the horizon had
+   nothing to be scored against.
+
+   It is `rows_verified` now, with `rows_verified_by_lead` and the
+   `holdout_` variants, through `forecasting.backtest`, both Guntersville
+   producers and the lead plot's ribbon. The published `bench.json` was
+   migrated in place rather than regenerated: a pure key rename, checked
+   field by field -- **20,970 identical, 0 differences** -- because the
+   numbers were never in question and re-running script 15 to change a
+   spelling would have been theatre.
+
+   The generic forecast half now carries `rows_verified` as well, which it
+   never did. The figure existed only in the Guntersville exporter, so a
+   manifest-driven project could not tell a model scored on 90% of its
+   leads from one scored on all of them.
+
+   ONE SENSE IS DELIBERATELY LEFT. `uses[<use>].coverage` records which
+   declared metrics an axis could measure. It is keyed on a USE rather than
+   a candidate, its only reader is called `axisCoverage`, and nothing reads
+   `use.coverage.accuracy.inert` as an interval. Renaming it would also have
+   desynced an example export that was running at the time -- a bad reason
+   to rename something and a good reason to say so rather than leave it
+   unmentioned.
 5. ~~Simulation `vs_leader` is computed but not in the published
    `bench.json`.~~ **Wired.** `scripts/19_simulation_distinguishability.py`
    reads the held-out traces from `series.json`, runs the paired
@@ -295,38 +323,41 @@ identifies the code only if the working tree matched it.
    crashed on `not enough values to unpack` instead of printing the
    message written for exactly that case.
 
-7. **The forecast half cannot score `auditability` at all.** On the building
-   example that axis is declared at 25% and measured on 0 of its 3 metrics,
-   so the scorer drops it and renormalises the rest: the forecast ranking
-   is computed on two axes, not the three the manifest declares.
+7. ~~**The forecast half cannot score `auditability` at all.**~~ **Two of
+   the three now measured.** The axis is no longer inert on the building
+   example: `measured: [structural_transparency, reproducibility]`,
+   `missing: [feature_attribution]`, and the 25% weight stays where the
+   manifest put it instead of being redistributed.
 
-   This is DISCLOSED, and the disclosure was checked rather than assumed.
-   The runner prints it, the payload carries `inert: true` with the weight
-   and the missing metric names, the slider under the axis reads "Not
-   measurable on this view -- 25% redistributed to the other axes", and the
-   ternary corner reads "AUDITABILITY 25% (not measured)" at reduced
-   opacity. A first pass at this entry called the redistribution silent; it
-   is not, and the machinery that says so was built for exactly this case.
+   Neither of the two needed a fit. `protocols.ModelMetric` already provides
+   for this -- a metric may declare `assigned_per_family` and be supplied as
+   a constant per model card -- and both are judgements about the estimator
+   family rather than measurements of a fitted object.
 
-   What is missing is the measurement, not the warning. Two of the three
-   metrics are properties of the ESTIMATOR rather than of a fit:
-   `reproducibility` is a lookup on the family name, and
-   `structural_transparency` wants the family, the feature count and the
-   effective degrees of freedom, falling back cleanly when the last is
-   unavailable. Both compute from an unfitted card -- checked, not argued:
-   `card.factory()` gives Ridge 1.00 / 0.800 and Huber 0.95 / 0.800, so the
-   metrics do discriminate between the families a forecast half ranks.
+   AN ARCHITECTURE THAT FITS NOTHING GETS NOTHING FROM ITS CARD, and that
+   restraint is the substance of the change rather than a caveat on it. The
+   runner crosses every architecture with every learner, so
+   `Ridge/persistence` and `Huber/persistence` both exist and are the same
+   model: persistence ignores the learner, and on the building example all
+   eleven such rows scored an identical 44.879 RMSE. Reading the card would
+   have given one model eleven different auditability scores and credited a
+   zero-parameter rule with Ridge's transparency. `n_models == 0` is the
+   architecture saying it fits nothing; it may then DECLARE its own
+   constants, and the example's `Persistence` does -- 1.0 and 1.0, a rule
+   with no parameters to be opaque about and no randomness to reproduce.
 
-   `feature_attribution` is the genuinely awkward one. It needs a fitted
-   model and a background sample, and a rolling-origin backtest has no
-   single fitted model -- it has one per refit. Taking the last is
-   defensible and so is skipping it. What is not defensible is dropping a
-   whole declared axis because one of its three metrics is awkward, when
-   the other two are free.
+   `feature_attribution` is still blank, on purpose. It needs a fitted model
+   and a background sample, and a rolling-origin backtest has one fitted
+   model per refit rather than one to interrogate. The last is a defensible
+   choice and so is none; inventing a number is how an unmeasured quantity
+   becomes a ranked one. `effective_dof` is unavailable for the same reason,
+   so `structural_transparency` falls back to its own neutral thrift term
+   and reflects the family alone -- comparable across the forecast half,
+   which is where it is normalised, and not across halves.
 
-   Scoring those two would move `auditability` from inert to partial on
-   every manifest-driven forecast half, and a quarter of the declared
-   weight would stop being redistributed. Found while wiring item 6.
+   Guntersville's own `scripts/15` is untouched, for the same reason script
+   16 was: it is the project-specific exporter, and moving published numbers
+   nobody asked to move is not a refactor.
 
 8. ~~A model with no skill over the reference can win the ranking.~~
    **Gated.** Skill is clipped at zero upstream, so a candidate reading

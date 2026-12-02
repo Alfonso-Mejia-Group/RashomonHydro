@@ -1131,7 +1131,8 @@ def forecast_search(
                     continue
                 by = skill_by_lead(res, group=lead_group)
                 row = {
-                    "coverage": round(float(res.attrs.get("coverage", 1.0)), 4),
+                    "rows_verified": round(
+                        float(res.attrs.get("rows_verified", 1.0)), 4),
                     "architecture": arch.name,
                     "n_models": arch.n_models,
                     "train_window_hours": win,

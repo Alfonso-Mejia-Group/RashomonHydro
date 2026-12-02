@@ -179,7 +179,7 @@
     // which part of the curve is thinly evidenced. Drawn under the axis so it
     // reads as a property of the lead, not of a candidate.
     const covByLead = (shown[0] && shown[0].row.c[
-      (win === "holdout" ? "holdout_" : "") + "coverage_by_lead"]) || null;
+      (win === "holdout" ? "holdout_" : "") + "rows_verified_by_lead"]) || null;
     if (covByLead) {
       const leads = Object.keys(covByLead).map(Number).sort((a, b) => a - b);
       const ry = m.t + ih + 24, rh = 5;

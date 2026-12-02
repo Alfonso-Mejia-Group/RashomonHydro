@@ -100,6 +100,16 @@ class Persistence(AnchoredDirect):
     n_models = 0
     description = "last observation held flat; the floor, not a model"
 
+    # Auditability, declared rather than inferred. `n_models = 0` tells the
+    # runner this architecture fits nothing, so it will not read the learner
+    # it was crossed with -- correctly, since persistence ignores it. That
+    # leaves the axis blank unless the architecture says something, and here
+    # there is something true to say: the rule has no parameters to be opaque
+    # about and no randomness to reproduce. Both are claims about this class,
+    # which is what `protocols.ModelMetric.assigned_per_family` is for.
+    reproducibility = 1.0
+    structural_transparency = 1.0
+
     def fit(self, frame, features, target):
         return self
 
