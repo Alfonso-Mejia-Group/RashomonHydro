@@ -46,6 +46,27 @@ window.Bench = window.Bench || {};
     return (cov && cov[ax]) || null;
   }
 
+  /** Skill a CANDIDATE must EXCEED to be ranked, from the manifest.
+   *
+   * Not to be confused with `skill_floor` in the same payload, which is the
+   * REFERENCE's floor report -- whether a trivial predictor beats the
+   * baseline everything else is scored against. This one was called that
+   * first: Number({by, floor, scores, verdict}) is NaN, every comparison
+   * against NaN is false, and all 416 candidates were quietly excluded. It
+   * rendered a page with an empty table rather than raising anything.
+   *
+   * Absent means 0.0 rather than "no floor", deliberately. A bench exported
+   * before this key existed still carries candidates at 0.000 skill, and the
+   * reading that serves a reader is the one that does not rank them. A
+   * project wanting them back states a null floor rather than relying on an
+   * old payload's silence.
+   */
+  B.accuracyFloor = function accuracyFloor() {
+    const v = B.DATA && B.DATA.accuracy_floor;
+    if (v === null) return null;
+    return v === undefined ? 0.0 : Number(v);
+  }
+
   /** The one-line note under an axis slider, from the manifest.
    *
    * This was a literal map keyed by the three original axis names. Any other

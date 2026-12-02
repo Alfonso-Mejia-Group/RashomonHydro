@@ -177,6 +177,11 @@ def build_payload(man, ranked: pd.DataFrame, groups: dict[str, list[str]],
             for a in man.axes
         ],
         "acceptance_mse": (man.evaluation or {}).get("acceptance"),
+        # The page re-ranks live as the sliders move, so it computes its own
+        # eligibility and cannot read the one the exporter decided. The floor
+        # therefore has to travel WITH the payload rather than only be applied
+        # to it, or the gate exists in Python and nowhere a reader can see.
+        "accuracy_floor": (man.evaluation or {}).get("accuracy_floor", 0.0),
         "windows": windows,
         "metrics": [
             {"name": m.name, "axis": m.axis,

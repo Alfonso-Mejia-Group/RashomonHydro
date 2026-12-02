@@ -286,6 +286,11 @@
     "acceptance": {
      "type": "number",
      "description": "Error a model must beat to be fit for purpose at all, in the target's own units. Stated by the user, not inferred."
+    },
+    "accuracy_floor": {
+     "type": "number",
+     "default": 0.0,
+     "description": "Skill against the reference that a candidate must EXCEED to be ranked at all. Skill is clipped at zero, so a reported 0.000 means 'no better than the reference, and possibly much worse'; without a floor the weighted score will rank such a model first on the strength of the axes it does score, which is how a zero-parameter baseline came to top a forecast bench. Judged on the hold-out, the same window the leader verdict is anchored on. 0.0 -- must beat the reference at all -- is the weakest defensible bar and the default; a project wanting a real margin states its own. Candidates below the floor stay in the payload with eligible false, so their standing is still visible."
     }
    }
   },

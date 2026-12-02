@@ -645,7 +645,13 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
             print(f"\n  forecast leader (lowest RMSE): {fbest}")
             print(f"  {unc.summarise(fverdicts)}")
 
-    prefs = tx.Preferences(axis_weights=dict(man.default_weights))
+    # The floor comes from the manifest, like the bootstrap settings above.
+    # A constant here would be a number nobody declared and nobody could
+    # change; 0.0 is the default, and it is the weakest bar that still means
+    # anything -- beat the reference, at all, on the window that decides.
+    prefs = tx.Preferences(
+        axis_weights=dict(man.default_weights),
+        accuracy_floor=(man.evaluation or {}).get("accuracy_floor", 0.0))
     ranked = tx.score(df, prefs).sort_values("overall_score", ascending=False)
 
     print(f"\n{len(ranked)} candidates, ranked on the manifest's own weights")

@@ -10,8 +10,37 @@
     const pool = B.DATA.uses[B.state.use].candidates;
     const metrics = B.activeMetrics();
 
+    // The accuracy floor. Skill is CLIPPED at zero upstream, so a candidate
+    // reading 0.000 is not level with the reference -- it is no better, and
+    // possibly very much worse, and nothing downstream can tell those apart.
+    //
+    // Without this the weighted score ranks such a model first on the
+    // strength of the axes it DOES score: a zero-parameter baseline is free
+    // to run, has no dependencies and is perfectly transparent, so it sweeps
+    // every axis but the one that matters. That is how plain Persistence came
+    // to top the forecast bench, and how eight candidates at 0.000 came to
+    // top the appliances table.
+    //
+    // It lives here as well as in the exporter because this page re-ranks on
+    // every slider move and computes its own eligibility; a floor applied
+    // only in Python would be undone by the first drag of a weight.
+    const floor = B.accuracyFloor();
+    const skilled = c => {
+      if (floor === null) return true;
+      // The hold-out is the window that decides, and the same one the leader
+      // verdict is anchored on. A forecast half carries no holdout_ prefix
+      // and needs none: every origin is out of sample by construction.
+      const v = c.holdout_level_skill !== undefined && c.holdout_level_skill !== null
+        ? c.holdout_level_skill : c.level_skill;
+      // Never measured is not the same as measured at zero. Excluding on a
+      // missing value would punish a candidate for a gap in the bench.
+      if (v === undefined || v === null || !isFinite(v)) return true;
+      return v > floor;
+    };
+
     const eligible = pool.filter(c =>
-      B.state.out === "probabilistic" ? c.is_probabilistic === true : true);
+      (B.state.out === "probabilistic" ? c.is_probabilistic === true : true)
+      && skilled(c));
     const basis = eligible.length ? eligible : pool;
 
     // Per-metric normalisation. Skill scores keep their native scale; counts are
@@ -100,14 +129,18 @@
       // candidate is held out rather than given a null the renderers would
       // have to each remember to guard -- a forgotten guard throws, and a
       // throw inside render() blanks every panel below it.
+      const hasSkill = skilled(c);
       const ok = (B.state.out === "probabilistic"
-                  ? c.is_probabilistic === true : true) && overall !== null;
+                  ? c.is_probabilistic === true : true)
+                 && hasSkill && overall !== null;
       return {
         c, ms, axisScores,
         overall: ok ? overall : null,
         eligible: ok,
-        ineligible_reason: overall === null
-          ? "no declared metric could be measured for this candidate" : ""
+        ineligible_reason: !hasSkill
+          ? ("no skill over the reference (" + B.fmt(floor, 2) + " floor)")
+          : overall === null
+            ? "no declared metric could be measured for this candidate" : ""
       };
     });
 

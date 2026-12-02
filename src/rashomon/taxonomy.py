@@ -172,6 +172,10 @@ class Preferences:
     axis_weights: dict = field(default_factory=lambda: {a: 1.0 for a in AXES})
     #: Optional per-metric weights. Unset metrics weigh equally within a category.
     metric_weights: dict = field(default_factory=dict)
+    #: Skill against the reference a candidate must EXCEED to be ranked.
+    #: 0.0 means "must beat the reference at all", which is the weakest
+    #: defensible bar and therefore the default. None disables the gate.
+    accuracy_floor: float | None = 0.0
     description: str = ""
 
     def normalised_axis_weights(self) -> dict:
@@ -245,10 +249,11 @@ def score(candidates: pd.DataFrame, preferences: Preferences) -> pd.DataFrame:
     Adds a ``<metric>_score`` on [0, 1] for each metric, a ``<category>_score``
     for each category, and an ``overall_score``.
 
-    The only thing that removes a candidate is the output type: asking for a
-    probabilistic model excludes those that emit no distribution. Those are kept
-    in the frame with ``eligible`` False so their relative standing is still
-    visible -- they are simply not ranked.
+    Two things remove a candidate: the output type -- asking for a probabilistic
+    model excludes those that emit no distribution -- and the accuracy floor,
+    which excludes anything that does not beat the reference. Both are kept in
+    the frame with ``eligible`` False so their relative standing is still
+    visible; they are simply not ranked.
     """
     df = candidates.copy()
     active = metrics_for(preferences.output_type)
@@ -260,6 +265,39 @@ def score(candidates: pd.DataFrame, preferences: Preferences) -> pd.DataFrame:
                           pd.Series(True, index=df.index)).astype(bool)
         df.loc[~has_dist, "eligible"] = False
         df.loc[~has_dist, "ineligible_reason"] = "emits no predictive distribution"
+
+    # The accuracy floor. A model that does not beat the reference is not a
+    # candidate, whatever else it scores well on. Skill is CLIPPED at zero, so
+    # a reported 0.000 does not mean "no better than the reference" -- it means
+    # "no better, and possibly very much worse", and the ranking cannot tell
+    # those apart.
+    #
+    # Without this gate the weighted score happily puts such a model first on
+    # the strength of the axes it does score. On the published forecast bench
+    # the top row was plain Persistence -- a zero-parameter baseline at 0.000
+    # skill on both windows -- because it is free to run and perfectly
+    # transparent. On the appliances example the top eight rows were all at
+    # 0.000. Neither ranking was wrong arithmetic; both were answering a
+    # question nobody asked.
+    #
+    # Judged on the HOLD-OUT, the same window the leader verdict is anchored
+    # on, so "eligible" and "tied with the leader" rest on the same evidence.
+    # The forecast half carries no `holdout_` prefix and does not need one: a
+    # rolling-origin backtest is out of sample at every origin, so there
+    # `level_skill` already IS the held-out number.
+    floor = preferences.accuracy_floor
+    floor_col = next((c for c in ("holdout_level_skill", "level_skill")
+                      if c in df.columns), None)
+    if floor is not None and floor_col is not None:
+        v = pd.to_numeric(df[floor_col], errors="coerce")
+        # A NaN stays eligible. A measurement that was never taken is not
+        # evidence of failure, and the axis-coverage report already names the
+        # metrics that went unmeasured; excluding on absence would silently
+        # punish a candidate for the bench's own gap.
+        below = v.notna() & (v <= float(floor))
+        df.loc[below & df["eligible"], "ineligible_reason"] = (
+            f"no skill over the reference ({floor_col} <= {float(floor):g})")
+        df.loc[below, "eligible"] = False
 
     pool = df[df.eligible] if df.eligible.any() else df
     for m in active:

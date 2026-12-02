@@ -328,6 +328,53 @@ identifies the code only if the working tree matched it.
    every manifest-driven forecast half, and a quarter of the declared
    weight would stop being redistributed. Found while wiring item 6.
 
+8. ~~A model with no skill over the reference can win the ranking.~~
+   **Gated.** Skill is clipped at zero upstream, so a candidate reading
+   0.000 is not level with the reference -- it is no better, and possibly
+   very much worse, and nothing downstream can tell those apart. The
+   weighted score then ranks such a model on the strength of the axes it
+   DOES score, and a zero-parameter baseline sweeps them: free to run, no
+   dependencies, perfectly transparent.
+
+   That is not hypothetical. Plain `Persistence` was the top row of the
+   published forecast bench at 0.000 skill on both windows, and the
+   appliances example opened with eight candidates at 0.000.
+
+   `evaluation.accuracy_floor` is the bar a candidate must EXCEED, judged
+   on the hold-out -- the same window the leader verdict is anchored on, so
+   "eligible" and "tied with the leader" rest on the same evidence. The
+   forecast half has no `holdout_` prefix and needs none: a rolling-origin
+   backtest is out of sample at every origin. Default 0.0, the weakest bar
+   that still means anything. Excluded candidates stay in the payload with
+   `eligible` false, so their standing remains visible.
+
+       bench                     pool   ranked   floored
+       Guntersville simulation    416      235       181
+       Guntersville forecast       64        6        58
+       building simulation        132       75        57
+       building forecast           22       11        11
+       appliances simulation      132       24       108
+
+   THE GATE HAD TO EXIST TWICE. The page re-ranks on every slider move and
+   computes its own eligibility, ignoring the exporter's; Guntersville's
+   `bench.json` carries no `overall_score` at all. A floor applied only in
+   Python would have been undone by the first drag of a weight, and on the
+   one bench that matters most it would never have applied.
+
+   It was called `skill_floor` first. That name was already taken in the
+   same payload by the REFERENCE's floor report from item 1 -- a different
+   question entirely, and an object rather than a number. `Number({by,
+   floor, scores, verdict})` is NaN, every comparison against NaN is false,
+   and all 416 candidates were excluded without a word. The page rendered
+   an empty table rather than raising, which is the failure mode worth
+   remembering: a collision between two honest names cost nothing to write
+   and would have cost a reader the whole bench.
+
+   What the floor does not do is manufacture a good model. The appliances
+   bench still tops out at 0.010 hold-out skill, and the honest reading of
+   that page is that its weekday-hour reference is very hard to beat on
+   this record.
+
 ## A note on the audit itself
 
 Four of the findings above were corrections to work done earlier in this
