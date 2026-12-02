@@ -295,6 +295,39 @@ identifies the code only if the working tree matched it.
    crashed on `not enough values to unpack` instead of printing the
    message written for exactly that case.
 
+7. **The forecast half cannot score `auditability` at all.** On the building
+   example that axis is declared at 25% and measured on 0 of its 3 metrics,
+   so the scorer drops it and renormalises the rest: the forecast ranking
+   is computed on two axes, not the three the manifest declares.
+
+   This is DISCLOSED, and the disclosure was checked rather than assumed.
+   The runner prints it, the payload carries `inert: true` with the weight
+   and the missing metric names, the slider under the axis reads "Not
+   measurable on this view -- 25% redistributed to the other axes", and the
+   ternary corner reads "AUDITABILITY 25% (not measured)" at reduced
+   opacity. A first pass at this entry called the redistribution silent; it
+   is not, and the machinery that says so was built for exactly this case.
+
+   What is missing is the measurement, not the warning. Two of the three
+   metrics are properties of the ESTIMATOR rather than of a fit:
+   `reproducibility` is a lookup on the family name, and
+   `structural_transparency` wants the family, the feature count and the
+   effective degrees of freedom, falling back cleanly when the last is
+   unavailable. Both compute from an unfitted card -- checked, not argued:
+   `card.factory()` gives Ridge 1.00 / 0.800 and Huber 0.95 / 0.800, so the
+   metrics do discriminate between the families a forecast half ranks.
+
+   `feature_attribution` is the genuinely awkward one. It needs a fitted
+   model and a background sample, and a rolling-origin backtest has no
+   single fitted model -- it has one per refit. Taking the last is
+   defensible and so is skipping it. What is not defensible is dropping a
+   whole declared axis because one of its three metrics is awkward, when
+   the other two are free.
+
+   Scoring those two would move `auditability` from inert to partial on
+   every manifest-driven forecast half, and a quarter of the declared
+   weight would stop being redistributed. Found while wiring item 6.
+
 ## A note on the audit itself
 
 Four of the findings above were corrections to work done earlier in this
