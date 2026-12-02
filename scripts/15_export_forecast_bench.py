@@ -531,7 +531,7 @@ def main() -> int:
         "reason": ("the bench's own partitions, both fully populated. August "
                    "2024 carries only 194 gage observations against ~744 for a "
                    "full month, so origins issued from mid-July onward verify "
-                   "into that hole -- read `coverage`, not the origin count"),
+                   "into that hole -- read `rows_verified`, not the origin count"),
         "select_start": SELECT_START.strftime("%Y-%m-%d"),
         "test_start": TEST_START.strftime("%Y-%m-%d"),
         "train_window_hours": TRAIN_WINDOW_HOURS,

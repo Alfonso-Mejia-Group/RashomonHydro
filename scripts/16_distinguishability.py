@@ -4,6 +4,20 @@ Paired moving-block bootstrap over ORIGINS (see PORTING_NOTES 32). Computed for
 the top N by hold-out RMSE; below that the gap is large enough that the question
 does not arise, and claiming a verdict for a comparison never run would be
 worse than leaving it blank.
+
+THE TEST ITSELF NOW LIVES IN THE FRAMEWORK. This script's job is to rebuild
+the Guntersville candidates, which only it knows how to do; the statistics
+are `rashomon.uncertainty.leader_verdicts_by_origin`, the same function the
+manifest runner uses, and the key names come from the same `for_page`. Two
+implementations of one test is how two halves of a payload come to disagree
+about what "tied" means, and this file was the second implementation.
+
+The move is not numerically free and that is expected rather than hidden. The
+framework pairs rows on (origin, valid_time) before resampling, where this
+script pooled whatever rows each model had at a shared origin, and it takes
+the block length from the per-origin difference series rather than from the
+leader's own RMSE path. Both are the more careful choice. The verdicts are
+re-exported under them rather than reconciled against the old numbers.
 """
 import importlib.util, json, sys, warnings
 sys.path.insert(0, "src")
@@ -15,6 +29,7 @@ spec = importlib.util.spec_from_file_location("bench", "scripts/15_export_foreca
 bm = importlib.util.module_from_spec(spec); spec.loader.exec_module(bm)
 from guntersville import gfs as g, forecast as F, config as cfg
 from rashomon.repository import build_repository
+from rashomon import uncertainty as unc
 
 TOP_N = 20
 DRAWS = 4000
@@ -70,43 +85,17 @@ for c in ranked:
                    refit_every=bm.REFIT_EVERY,
                    score_columns=["anchor_obs"])
     r = r[np.isfinite(r.error)]
-    errs[c["model_id"]] = {t: e for t, e in r.groupby("origin").error
-                           .apply(lambda s: s.to_numpy()).items()}
+    errs[c["model_id"]] = (r["origin"].to_numpy(),
+                           r["valid_time"].to_numpy(),
+                           r["error"].to_numpy(dtype="float64"))
     print(f"  {c['model_id']:<44} RMSE {np.sqrt(np.mean(r.error**2)):.4f}"
-          f"  origins {len(errs[c['model_id']])}", flush=True)
+          f"  origins {r['origin'].nunique()}", flush=True)
 
 leader = ranked[0]["model_id"]
-rng = np.random.default_rng(SEED)
-out = {}
-for mid, e in errs.items():
-    if mid == leader:
-        out[mid] = {"is_leader": True}
-        continue
-    common = sorted(set(errs[leader]) & set(e))
-    if len(common) < 40:
-        out[mid] = {"n_origins": len(common), "note": "too few shared origins"}
-        continue
-    A = [errs[leader][t] for t in common]
-    Bb = [e[t] for t in common]
-    per = np.array([np.sqrt(np.mean(x ** 2)) for x in A])
-    a1 = float(np.corrcoef(per[:-1], per[1:])[0, 1]) if len(per) > 2 else 0.0
-    tau = -1.0 / np.log(abs(a1)) if 0 < abs(a1) < 1 else 1.0
-    blk = int(max(1, min(len(common) // 4, round(2 * tau))))
-    n, nb = len(common), int(np.ceil(len(common) / max(1, blk)))
-    d = np.empty(DRAWS)
-    for i in range(DRAWS):
-        st = rng.integers(0, n - blk + 1, nb)
-        idx = np.concatenate([np.arange(s, s + blk) for s in st])[:n]
-        d[i] = (np.sqrt(np.mean(np.concatenate([Bb[j] for j in idx]) ** 2))
-                - np.sqrt(np.mean(np.concatenate([A[j] for j in idx]) ** 2)))
-    lo, hi = np.percentile(d, [2.5, 97.5])
-    out[mid] = {"delta_vs_leader": round(float(np.mean(d)), 4),
-                "ci_lo": round(float(lo), 4), "ci_hi": round(float(hi), 4),
-                # Excludes zero. `(lo > 0) == (hi > 0)` calls an interval
-                # that merely TOUCHES zero distinguishable, which it is not.
-                "distinguishable": bool(lo > 0 or hi < 0),
-                "n_origins": n, "block_origins": blk,
-                "effective_n": round(n / max(1, blk), 1)}
+verdicts = unc.leader_verdicts_by_origin(errs, leader, draws=DRAWS, seed=SEED)
+# One translation to the page's key names, shared with the manifest runner
+# and with script 19, so the three producers of this field cannot drift.
+out = unc.for_page(verdicts, unit="origins")
 
 for c in cands:
     c["vs_leader"] = out.get(c["model_id"])

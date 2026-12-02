@@ -295,6 +295,71 @@ def reproducibility(model) -> float:
     return _REPRODUCIBILITY.get(_family_name(model), 0.5)
 
 
+def forecast_auditability(arch, card, n_models: int, n_features: int) -> dict:
+    """The auditability metrics a forecast candidate can honestly carry.
+
+    The forecast half scored NONE of this axis, so a manifest weighting
+    auditability at 25% got a forecast ranking on the other two and a notice
+    saying so. Two of the three metrics never needed a fit.
+
+    `protocols.ModelMetric` already provides for this: a metric may declare
+    `assigned_per_family` and be supplied as a constant per model card, which
+    is precisely what `structural_transparency` and `reproducibility` are.
+    They want the estimator's family, not its fitted state.
+
+    WHAT IS NOT MEASURED, and why it is left blank rather than filled:
+
+    `feature_attribution` needs a fitted model and a background sample. A
+    rolling-origin backtest has one fitted model per refit, not one to
+    interrogate; the last is a defensible choice and so is none, but inventing
+    a number for an axis is how an unmeasured quantity becomes a ranked one.
+
+    `effective_dof` is likewise unavailable, for the same reason, so
+    `structural_transparency` falls back to its own neutral thrift term and
+    the value reflects the family alone. That is comparable across the
+    forecast half -- which is where it is normalised -- and not across halves.
+
+    AN ARCHITECTURE THAT FITS NOTHING gets no value from its card. The runner
+    crosses every architecture with every learner, so `Ridge/persistence` and
+    `Huber/persistence` exist and are the same model: persistence ignores the
+    learner entirely, and on the building example all eleven scored an
+    identical 44.879 RMSE. Reading the card would hand them eleven different
+    auditability scores for one model, and credit a zero-parameter rule with
+    Ridge's transparency. `n_models == 0` is the architecture saying it fits
+    nothing; such an architecture may DECLARE its own constants, and the
+    framework will not invent them on its behalf.
+
+    OPERATIONAL TRANSPARENCY IS DISCOUNTED BY HOW MANY MODELS YOU OPERATE.
+    The idea is Guntersville's forecast exporter's, and it is right: an
+    exactly-attributable learner replicated 384 times is not transparent in
+    operation, and nobody audits 384 fits. `n_models` is the count an
+    operator trains, monitors and retrains, so it discounts the family's own
+    transparency rather than sitting only on the cost axis where it cannot
+    reach the question a reader is actually asking.
+    """
+    def _transparency(m):
+        base = structural_transparency(m, n_features, float("nan"))
+        if n_models <= 1:
+            return base
+        return base * (0.5 if n_models <= 16 else 0.25)
+
+    out: dict = {}
+    jobs = (("reproducibility", lambda m: reproducibility(m)),
+            ("structural_transparency", _transparency))
+    for name, measure in jobs:
+        declared = getattr(arch, name, None)
+        if isinstance(declared, (int, float)) and not isinstance(declared, bool):
+            out[name] = float(declared)
+            continue
+        if n_models >= 1 and card is not None:
+            try:
+                out[name] = float(measure(card.factory()))
+                continue
+            except Exception:                            # noqa: BLE001
+                pass
+        out[name] = float("nan")
+    return out
+
 # --------------------------------------------------------------------------- #
 # Bundle
 # --------------------------------------------------------------------------- #

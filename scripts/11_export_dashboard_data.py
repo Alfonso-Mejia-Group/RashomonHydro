@@ -386,6 +386,13 @@ def main() -> None:
         ],
         "acceptance_mse": (man.evaluation.get("acceptance", cfg.MSE_ACCEPTANCE)
                            if man else cfg.MSE_ACCEPTANCE),
+        # The bar a candidate must clear to be ranked at all. This page
+        # computes its own eligibility on every slider move, so the floor has
+        # to travel with the payload rather than be applied to it; absent, the
+        # page assumes 0.0, and a bench that states it is a bench that can be
+        # read without knowing which version wrote it.
+        "accuracy_floor": ((man.evaluation or {}).get("accuracy_floor", 0.0)
+                           if man else 0.0),
         "windows": {
             "train_end": SELECT_START.strftime("%Y-%m-%d"),
             "select_start": SELECT_START.strftime("%Y-%m-%d"),
@@ -458,7 +465,7 @@ def main() -> None:
     # carried forward untouched. Ownership is declared rather than inferred,
     # because inferring it from shape is how this started.
     OWNED = {"generated", "target", "project", "axes", "acceptance_mse",
-             "windows", "metrics", "provenance"}
+             "accuracy_floor", "windows", "metrics", "provenance"}
     merged = {}
     if out.exists():
         try:

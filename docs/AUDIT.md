@@ -355,9 +355,18 @@ identifies the code only if the working tree matched it.
    and reflects the family alone -- comparable across the forecast half,
    which is where it is normalised, and not across halves.
 
-   Guntersville's own `scripts/15` is untouched, for the same reason script
-   16 was: it is the project-specific exporter, and moving published numbers
-   nobody asked to move is not a refactor.
+   CORRECTION to this entry's first draft, which said Guntersville's
+   `scripts/15` had the same gap and was being left alone. It does not and
+   never did: all 64 published forecast candidates carry all three metrics.
+   The gap was in the generic manifest path only. What script 15 has is a
+   THIRD set of formulas for the same quantities, which is a drift problem
+   rather than a missing one, and the claim went in unchecked because the
+   generic path's silence looked like the whole story.
+
+   One of its formulas was better than the framework's and has been moved
+   there rather than flattened: transparency discounted by `n_models`,
+   because an exactly-attributable learner replicated 384 times is not
+   transparent in operation and nobody audits 384 fits.
 
 8. ~~A model with no skill over the reference can win the ranking.~~
    **Gated.** Skill is clipped at zero upstream, so a candidate reading

@@ -277,7 +277,7 @@ def _ridge_card():
 
 def test_a_fitting_architecture_takes_its_auditability_from_the_card():
     """Neither metric needs a fit -- both are judgements about the family."""
-    from rashomon.cli import _forecast_auditability
+    from rashomon.scoring import forecast_auditability as _forecast_auditability
     out = _forecast_auditability(_Arch(n_models=1), _ridge_card(), 1, 8)
     assert out["reproducibility"] == 1.0
     assert 0.0 < out["structural_transparency"] <= 1.0
@@ -291,14 +291,14 @@ def test_an_architecture_that_fits_nothing_gets_nothing_from_the_card():
     zero-parameter rule with Ridge's transparency and give one model two
     scores.
     """
-    from rashomon.cli import _forecast_auditability
+    from rashomon.scoring import forecast_auditability as _forecast_auditability
     out = _forecast_auditability(_Arch(n_models=0), _ridge_card(), 0, 8)
     assert out["reproducibility"] != out["reproducibility"], "NaN, not a guess"
     assert out["structural_transparency"] != out["structural_transparency"]
 
 
 def test_crossing_one_rule_with_two_learners_scores_it_identically():
-    from rashomon.cli import _forecast_auditability
+    from rashomon.scoring import forecast_auditability as _forecast_auditability
     from sklearn.linear_model import HuberRegressor, Ridge
     a = _forecast_auditability(_Arch(n_models=0), _Card(lambda: Ridge()), 0, 8)
     b = _forecast_auditability(_Arch(n_models=0),
@@ -308,7 +308,7 @@ def test_crossing_one_rule_with_two_learners_scores_it_identically():
 
 def test_an_architecture_may_declare_what_it_knows_about_itself():
     """`assigned_per_family` is the sanctioned route, not a workaround."""
-    from rashomon.cli import _forecast_auditability
+    from rashomon.scoring import forecast_auditability as _forecast_auditability
     out = _forecast_auditability(
         _Arch(n_models=0, reproducibility=1.0, structural_transparency=1.0),
         None, 0, 8)
@@ -316,7 +316,7 @@ def test_an_architecture_may_declare_what_it_knows_about_itself():
 
 
 def test_a_declaration_beats_the_card():
-    from rashomon.cli import _forecast_auditability
+    from rashomon.scoring import forecast_auditability as _forecast_auditability
     out = _forecast_auditability(_Arch(n_models=1, reproducibility=0.25),
                                  _ridge_card(), 1, 8)
     assert out["reproducibility"] == 0.25, "the architecture knows best"
@@ -329,16 +329,34 @@ def test_feature_attribution_is_left_unmeasured_rather_than_invented():
     The last is a defensible choice and so is none; filling the axis with a
     number is how an unmeasured quantity becomes a ranked one.
     """
-    from rashomon.cli import _forecast_auditability
+    from rashomon.scoring import forecast_auditability as _forecast_auditability
     out = _forecast_auditability(_Arch(n_models=1), _ridge_card(), 1, 8)
     assert "feature_attribution" not in out
 
 
 def test_a_card_that_cannot_be_built_does_not_take_the_run_down():
-    from rashomon.cli import _forecast_auditability
+    from rashomon.scoring import forecast_auditability as _forecast_auditability
 
     def explode():
         raise RuntimeError("no estimator here")
 
     out = _forecast_auditability(_Arch(n_models=1), _Card(explode), 1, 8)
     assert all(v != v for v in out.values()), "unmeasured, not fatal"
+
+
+def test_transparency_is_discounted_by_how_many_models_you_operate():
+    """Nobody audits 384 fits.
+
+    An exactly-attributable learner replicated across the horizon is not
+    transparent in operation, and the count belongs on the auditability axis
+    as well as the cost one -- the cost axis cannot reach the question a
+    reader is actually asking about whether the thing can be read.
+    """
+    from rashomon.scoring import forecast_auditability
+    one = forecast_auditability(_Arch(n_models=1), _ridge_card(), 1, 8)
+    few = forecast_auditability(_Arch(n_models=8), _ridge_card(), 8, 8)
+    many = forecast_auditability(_Arch(n_models=384), _ridge_card(), 384, 8)
+    assert one["structural_transparency"] > few["structural_transparency"]
+    assert few["structural_transparency"] > many["structural_transparency"]
+    assert one["reproducibility"] == many["reproducibility"], (
+        "replication does not make a deterministic learner less reproducible")
