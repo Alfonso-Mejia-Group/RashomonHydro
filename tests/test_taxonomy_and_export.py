@@ -199,16 +199,30 @@ def test_the_excluded_candidate_keeps_its_standing_in_the_frame():
     assert "skilless" in s.index
     assert s.loc["skilless", "ineligible_reason"].startswith(
         "no skill over the reference")
-    assert "holdout_level_skill" in s.loc["skilless", "ineligible_reason"], (
+    assert "level_skill" in s.loc["skilless", "ineligible_reason"], (
         "the reason must name the window it was judged on")
 
 
-def test_the_floor_is_judged_on_the_holdout_not_the_select_window():
-    """A candidate can look skilful where it was chosen and not where it counts."""
-    df = _field(works={"holdout_level_skill": 0.0, "level_skill": 0.9})
+def test_the_floor_is_judged_on_the_window_the_ranking_uses():
+    """The gate and the score must rest on the same evidence.
+
+    This asserted the opposite until the appliances example showed the cost.
+    Judged on the hold-out, three candidates reached the top of that table
+    on hold-out skill of 0.010, 0.007 and 0.096 while sitting at exactly
+    0.000 on the selection window -- last on the normalised accuracy axis,
+    first overall on the two axes a weak model sweeps for free. No holdout_
+    column appears in the ranked metric set, so the hold-out decides nothing
+    about the score and must not decide eligibility either.
+    """
+    df = _field(works={"holdout_level_skill": 0.9, "level_skill": 0.0})
     s = _scored(df)
     assert not s.loc["works", "eligible"], (
-        "0.9 on select cannot rescue 0.0 on the hold-out")
+        "0.9 on the hold-out cannot rescue 0.0 where the ranking is measured")
+
+    other = _field(works={"holdout_level_skill": 0.0, "level_skill": 0.9})
+    t = _scored(other)
+    assert t.loc["works", "eligible"], (
+        "a hold-out the ranking never reads must not exclude on its own")
 
 
 def test_the_forecast_half_is_judged_on_its_only_window():

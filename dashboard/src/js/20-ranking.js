@@ -27,11 +27,20 @@
     const floor = B.accuracyFloor();
     const skilled = c => {
       if (floor === null) return true;
-      // The hold-out is the window that decides, and the same one the leader
-      // verdict is anchored on. A forecast half carries no holdout_ prefix
-      // and needs none: every origin is out of sample by construction.
-      const v = c.holdout_level_skill !== undefined && c.holdout_level_skill !== null
-        ? c.holdout_level_skill : c.level_skill;
+      // The SELECTION window, because that is the window this page ranks on:
+      // no holdout_ metric appears in DATA.metrics, so the hold-out is read
+      // once for the confirmation block and never for the score.
+      //
+      // Reading the hold-out here instead let the gate and the ranking rest
+      // on two different windows. On the appliances bench that put three
+      // candidates at the top of the table with level_skill of exactly 0.000
+      // -- last on the normalised accuracy axis -- because they scraped over
+      // the floor on a hold-out the ranking never looks at. A forecast half
+      // is out of sample at every origin, so level_skill is already a
+      // held-out number there and this costs nothing; the fallback is for a
+      // bench that reports only the holdout_ column.
+      const v = c.level_skill !== undefined && c.level_skill !== null
+        ? c.level_skill : c.holdout_level_skill;
       // Never measured is not the same as measured at zero. Excluding on a
       // missing value would punish a candidate for a gap in the bench.
       if (v === undefined || v === null || !isFinite(v)) return true;

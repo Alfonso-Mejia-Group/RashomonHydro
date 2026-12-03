@@ -280,13 +280,27 @@ def score(candidates: pd.DataFrame, preferences: Preferences) -> pd.DataFrame:
     # 0.000. Neither ranking was wrong arithmetic; both were answering a
     # question nobody asked.
     #
-    # Judged on the HOLD-OUT, the same window the leader verdict is anchored
-    # on, so "eligible" and "tied with the leader" rest on the same evidence.
-    # The forecast half carries no `holdout_` prefix and does not need one: a
-    # rolling-origin backtest is out of sample at every origin, so there
-    # `level_skill` already IS the held-out number.
+    # Judged on the window the RANKING is computed on, which is the selection
+    # window: no `holdout_` column appears in the ranked metric set on any
+    # bench, so the hold-out is read once afterwards for the confirmation
+    # block and never for the score.
+    #
+    # It was judged on the hold-out first, to rest "eligible" and "tied with
+    # the leader" on the same evidence. That let a gate and a score read two
+    # different windows, and the appliances example showed what that costs:
+    # its top three rows cleared the floor on hold-out skill of 0.010, 0.007
+    # and 0.096 while sitting at EXACTLY 0.000 on the selection window the
+    # ranking measures -- dead last on the normalised accuracy axis, first
+    # overall on the strength of sensor burden and explainability. Twelve of
+    # the twenty-four eligible candidates were in that position. That is the
+    # pathology the floor was written to stop, surviving the floor.
+    #
+    # A rolling-origin backtest is out of sample at every origin, so on a
+    # forecast half `level_skill` already IS a held-out number and the
+    # preference costs nothing there. The fallback remains for a bench that
+    # reports only the hold-out column.
     floor = preferences.accuracy_floor
-    floor_col = next((c for c in ("holdout_level_skill", "level_skill")
+    floor_col = next((c for c in ("level_skill", "holdout_level_skill")
                       if c in df.columns), None)
     if floor is not None and floor_col is not None:
         v = pd.to_numeric(df[floor_col], errors="coerce")
