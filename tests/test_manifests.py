@@ -90,6 +90,59 @@ def test_feature_groups_name_real_columns(name):
         assert not missing, f"{group} names absent columns: {missing}"
 
 
+def test_absent_data_is_reported_as_absent_not_raised():
+    """has_data() must answer the question, never propagate the answer.
+
+    Both adapters signal missing data with SystemExit, which does NOT
+    derive from Exception. has_data() caught only Exception, so the signal
+    passed straight through the handler meant to turn it into a skip and
+    failed the calling test instead. Three tests were red on a clean clone
+    for this reason, which is exactly the "repository looks broken"
+    impression the SystemExit guards were written to prevent.
+
+    Not reachable on a checkout that HAS the data -- which is why it went
+    unnoticed -- so the raise is staged rather than waited for.
+    """
+    import conftest
+    from rashomon import registry as reg
+
+    class Absent:
+        def load(self):
+            raise SystemExit("data not found; run the fetch script")
+
+    original = reg.resolve_datasource
+    reg.resolve_datasource = lambda *a, **k: Absent()
+    try:
+        assert conftest.has_data("guntersville") is False, (
+            "SystemExit from an adapter must read as absent data, not "
+            "escape and fail the caller")
+    finally:
+        reg.resolve_datasource = original
+
+
+def test_a_live_interrupt_is_not_mistaken_for_missing_data():
+    """KeyboardInterrupt must still stop the run.
+
+    The fix catches (Exception, SystemExit) rather than BaseException so
+    that Ctrl-C during a slow load is not silently reported as "this
+    example has no data".
+    """
+    import conftest
+    from rashomon import registry as reg
+
+    class Interrupted:
+        def load(self):
+            raise KeyboardInterrupt
+
+    original = reg.resolve_datasource
+    reg.resolve_datasource = lambda *a, **k: Interrupted()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            conftest.has_data("guntersville")
+    finally:
+        reg.resolve_datasource = original
+
+
 def test_the_shipping_example_runs_without_any_download():
     """At least one example must work on a bare clone.
 

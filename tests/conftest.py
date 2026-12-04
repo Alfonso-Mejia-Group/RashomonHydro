@@ -63,7 +63,21 @@ def loaded(manifest_path):
 
 
 def has_data(name: str) -> bool:
-    """Whether an example's data is present in this checkout."""
+    """Whether an example's data is present in this checkout.
+
+    SystemExit is caught explicitly, and that is the whole point of this
+    function. Both adapters announce absent data by raising SystemExit --
+    deliberately, so the CLI stops with a sentence a reader can act on
+    instead of a traceback ending in a CSV filename they have never heard
+    of. But SystemExit derives from BaseException, not Exception, exactly
+    so that `except Exception` cannot swallow a process exit. So the guard
+    written to make these tests SKIP sailed straight through the handler
+    written to catch it, and a fresh clone opened with three red tests --
+    the precise impression both guards exist to prevent.
+
+    Caught as a pair rather than as BaseException: a KeyboardInterrupt
+    during a slow load means stop, not "this example has no data".
+    """
     if name not in NEEDS_DATA:
         return True
     from rashomon import manifest as mf, registry as reg
@@ -71,6 +85,6 @@ def has_data(name: str) -> bool:
         man = mf.load(MANIFESTS[name])
         src = reg.resolve_datasource(man.adapter, man.adapter_params)
         src.load()
-    except Exception:
+    except (Exception, SystemExit):
         return False
     return True
