@@ -8,7 +8,11 @@ missing data, so the failure mode worth testing is not "does it resolve" but
 """
 from __future__ import annotations
 
+import importlib
+import os
 from pathlib import Path
+
+import pytest
 
 from rashomon import paths
 
@@ -62,7 +66,33 @@ def test_the_explanation_names_the_variable_either_way(monkeypatch, tmp_path):
     assert "wrong" in sett, "set: must show the value it used, not the default"
 
 
-def test_config_hangs_its_data_paths_off_the_root(monkeypatch):
+@pytest.fixture
+def config_restored():
+    """Reload `guntersville.config` under the ORIGINAL environment afterwards.
+
+    Written the hard way on purpose. The first version of the test below used
+    monkeypatch.delenv in its own `finally` and reloaded there -- which
+    reloads config while the variable is DELETED, not while it holds the
+    value the developer actually set. monkeypatch restores the environment at
+    teardown, but by then the module object has already cached the wrong
+    DATA_ROOT, and every later test in the session sees it.
+
+    That was not hypothetical. It silently skipped the reservoir skill-floor
+    test, which reports "reservoir record not present in this checkout" --
+    indistinguishable from a correct skip, on a machine that has the data.
+    A test that quietly disables another test is worse than one that fails.
+    """
+    before = os.environ.get(paths.ENV_VAR)
+    yield
+    if before is None:
+        os.environ.pop(paths.ENV_VAR, None)
+    else:
+        os.environ[paths.ENV_VAR] = before
+    from guntersville import config
+    importlib.reload(config)
+
+
+def test_config_hangs_its_data_paths_off_the_root(config_restored):
     """The four coupled directories must all move together.
 
     They were four independent `PROJECT_ROOT /` expressions. If one is ever
@@ -70,17 +100,13 @@ def test_config_hangs_its_data_paths_off_the_root(monkeypatch):
     the data root and some under the repository, which is harder to diagnose
     than finding nothing at all.
     """
-    import importlib
-    monkeypatch.setenv(paths.ENV_VAR, str(Path(__file__).parent / "_nowhere"))
+    os.environ[paths.ENV_VAR] = str(Path(__file__).parent / "_nowhere")
     from guntersville import config
     importlib.reload(config)
-    try:
-        root = config.DATA_ROOT
-        for name in ("RECON_DIR", "PRED_OUTPUTS", "DATA_DIR", "OUTPUT_DIR"):
-            p = getattr(config, name)
-            assert root in p.parents or p == root, (
-                f"{name} does not hang off DATA_ROOT; it would be left behind "
-                f"in the repository when the data moves")
-    finally:
-        monkeypatch.delenv(paths.ENV_VAR, raising=False)
-        importlib.reload(config)
+
+    root = config.DATA_ROOT
+    for name in ("RECON_DIR", "PRED_OUTPUTS", "DATA_DIR", "OUTPUT_DIR"):
+        p = getattr(config, name)
+        assert root in p.parents or p == root, (
+            f"{name} does not hang off DATA_ROOT; it would be left behind "
+            f"in the repository when the data moves")
