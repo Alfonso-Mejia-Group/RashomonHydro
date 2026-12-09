@@ -35,7 +35,12 @@ from pathlib import Path
 URL = ("https://archive.ics.uci.edu/static/public/374/"
        "appliances+energy+prediction.zip")
 MEMBER = "energydata_complete.csv"
-DEST = Path(__file__).resolve().parents[3] / "data" / "external" / "appliances"
+_ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(_ROOT / "src"))
+from rashomon import paths as _paths  # noqa: E402
+
+# Fetch INTO the data root, so the file lands where the loader looks.
+DEST = _paths.data_root(_ROOT) / "data" / "external" / "appliances"
 
 #: Checked rather than trusted. A silently different file upstream would
 #: change every number in the example without changing a line of code, and

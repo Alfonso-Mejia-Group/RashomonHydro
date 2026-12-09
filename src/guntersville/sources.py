@@ -24,6 +24,8 @@ and the two would drift.
 from __future__ import annotations
 
 from pathlib import Path
+
+from rashomon import paths as _paths
 from typing import Any
 
 import pandas as pd
@@ -97,6 +99,7 @@ class TaildeckSource:
             "not shipped with this repository.\n\n"
             f"  missing from {Path(cfg.RESERVOIR_CSV).parent}:\n"
             f"       {names}\n\n"
+            f"{_paths.explain(cfg.PROJECT_ROOT)}\n\n"
             "  These are TVA / Browns Ferry gage series. The data is "
             "public; it is\n  simply not committed here, because it is "
             "large and a git repository\n  is a poor distribution channel "

@@ -124,6 +124,38 @@ example, it reads Guntersville's gages, and calling it something neutral
 would make the example dishonest about its own data. The *framework* is
 `rashomon`; the example is allowed to be about somewhere.
 
+## Where the data lives
+
+This repository holds **code**. It does not hold the records the code runs
+on, and never has: the Guntersville gage series is someone else's data with
+an unresolved redistribution question, the weather store is hundreds of
+megabytes, and the thesis archive is several gigabytes. All of it is
+gitignored.
+
+If your data sits inside the checkout -- a fresh clone, CI, anyone
+reproducing the paper -- **you need to do nothing**. Paths resolve relative
+to the repository root, as they always did.
+
+If code and data live in separate folders, point one variable at the folder
+holding `Thesis/`, `GuntersvillePrediction/`, `data/` and `outputs/`:
+
+```powershell
+$env:RASHOMON_DATA_ROOT = "C:\path\to\your\data\folder"
+```
+
+To set it permanently for your account:
+
+```powershell
+[Environment]::SetEnvironmentVariable("RASHOMON_DATA_ROOT", "C:\path\to\your\data\folder", "User")
+```
+
+The variable is read in exactly one place, `rashomon.paths`. When data is
+missing, the error names the variable and the folder it actually searched,
+so a wrong value reads as a wrong value rather than as absent data.
+
+The two `GFS_*` variables still override it where they are set; they predate
+this and name a single directory each, which is finer-grained than a root.
+
 ## The dashboard
 
 The bench ships an interactive page: the Rashomon set on a simplex, weight

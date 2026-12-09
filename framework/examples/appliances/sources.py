@@ -50,12 +50,15 @@ teaches nothing about choosing between models.
 from __future__ import annotations
 
 from pathlib import Path
+
+from rashomon import paths as _paths
 from typing import Any
 
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_CSV = ROOT / "data" / "external" / "appliances" / "energydata_complete.csv"
+DEFAULT_CSV = (_paths.data_root(ROOT) / "data" / "external"
+               / "appliances" / "energydata_complete.csv")
 
 #: Local time at the site. The file carries naive timestamps; the paper
 #: places the house near Mons, Belgium. Stated here rather than assumed
@@ -86,7 +89,8 @@ class AppliancesSource:
                 f"       Run:  python framework/examples/appliances/"
                 f"fetch_data.py\n"
                 f"       The dataset is 11.4 MB and is deliberately not "
-                f"committed.")
+                f"committed.\n\n"
+                f"{_paths.explain(ROOT)}")
 
         d = pd.read_csv(self.csv, parse_dates=["date"])
         d = d.rename(columns={"date": "timestamp"})

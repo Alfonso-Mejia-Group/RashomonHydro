@@ -4,20 +4,29 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from rashomon import paths as _paths
+
 # --------------------------------------------------------------------------- #
 # Paths
 # --------------------------------------------------------------------------- #
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
-RECON_DIR = PROJECT_ROOT / "Thesis" / "GuntersvilleReconstruction"
+# The code's root and the data's root are no longer the same folder. The
+# repository is published; the record it runs on is not, and never was --
+# every path below is gitignored. DATA_ROOT falls back to PROJECT_ROOT, so a
+# checkout that keeps the two together needs no configuration.
+# See rashomon.paths for the variable and why it is read in one place.
+DATA_ROOT = _paths.data_root(PROJECT_ROOT)
+
+RECON_DIR = DATA_ROOT / "Thesis" / "GuntersvilleReconstruction"
 RECON_INPUTS = RECON_DIR / "inputs"
 RECON_OUTPUTS = RECON_DIR / "outputs"
 VALIDATION_INPUTS = RECON_DIR / "Validation" / "inputs"
 VALIDATION_OUTPUTS = RECON_DIR / "Validation" / "outputs"
-PRED_OUTPUTS = PROJECT_ROOT / "GuntersvillePrediction" / "outputs"
+PRED_OUTPUTS = DATA_ROOT / "GuntersvillePrediction" / "outputs"
 
-DATA_DIR = PROJECT_ROOT / "data"
+DATA_DIR = DATA_ROOT / "data"
 
 # Weather store written by RetrieveGFSForecastData.py, laid out as
 #   data/weather/<model>/<site>/<variable>/<year>/<month>/<run>/data.parquet
@@ -32,7 +41,7 @@ SITE_ID = "BFN"
 INVALID_GFS_DIR = DATA_DIR / "_INVALID_gfs_bfn_lon0_algeria"
 
 INTERIM_DIR = DATA_DIR / "interim"
-OUTPUT_DIR = PROJECT_ROOT / "outputs"
+OUTPUT_DIR = DATA_ROOT / "outputs"
 
 TZ = "America/Chicago"
 

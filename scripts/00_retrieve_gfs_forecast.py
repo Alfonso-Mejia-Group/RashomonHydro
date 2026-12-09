@@ -108,8 +108,15 @@ VALID_MODELS = ("gfs", "gdas")
 # parents[1] because this lives in scripts/. It sat at the repository
 # root until it was filed with the other drivers.
 _REPO = Path(__file__).resolve().parents[1]
-BASE_DIR = os.getenv("GFS_BASE_DIR", str(_REPO / "data" / "gfs" / "parquet_store"))
-PLOTS_DIR = os.getenv("GFS_PLOTS_DIR", str(_REPO / "data" / "gfs" / "plots"))
+sys.path.insert(0, str(_REPO / "src"))
+from rashomon import paths as _paths  # noqa: E402
+
+# The weather store follows the data root, not the code root. The two
+# GFS_* variables still win where they are set -- they predate this and
+# point at a single directory each, which is finer-grained than a root.
+_DATA = _paths.data_root(_REPO)
+BASE_DIR = os.getenv("GFS_BASE_DIR", str(_DATA / "data" / "gfs" / "parquet_store"))
+PLOTS_DIR = os.getenv("GFS_PLOTS_DIR", str(_DATA / "data" / "gfs" / "plots"))
 
 # Herbie downloads and subsets GRIB into this cache. It can run to many GB, so
 # it defaults outside the repository rather than inside it -- a cache in a
