@@ -342,9 +342,36 @@ def roll_within_origin(model, frame, features, cols, step, native,
         if n == 0:
             continue
 
+        # Where the recursion starts, in order of preference:
+        #
+        #   1. an explicit `initial`, when the caller has one;
+        #   2. `anchor_obs` -- the observation at THIS origin's own
+        #      analysis_time, which is what the forecaster actually held when
+        #      the forecast went out;
+        #   3. the target at lead 0, and only at lead 0.
+        #
+        # (3) was the old behaviour and it was unconditional. RW is a
+        # deaccumulated flux and undefined at lead 0, so every lead-0 row is
+        # dropped by the forcing dropna and the smallest surviving lead on the
+        # real archive is 3 -- which made the seed the truth three hours AFTER
+        # issue. The median 3-hour movement is 0.056 degC, the same order as
+        # the lead-3 error being measured, and it lands exactly where it
+        # flatters the scores most. `Anchored` and `DampedPersistence` have
+        # always taken the anchor this way; the recursive pair had not.
+        #
+        # Synthetic frames carrying their own lead-0 rows are unaffected:
+        # there tgt[0] IS the observation at the origin. Restricting the
+        # fallback to lead 0 keeps those honest and refuses to guess anywhere
+        # else, which is why this skips rather than reaching for tgt[0].
+        leads = grp["lead_hour"].to_numpy(dtype="float64")
+        anchor = (grp["anchor_obs"].to_numpy(dtype="float64")[0]
+                  if "anchor_obs" in grp.columns and len(grp) else np.nan)
         if initial is not None:
             prev = float(initial)
-        elif tgt is not None and np.isfinite(tgt[0]):
+        elif np.isfinite(anchor):
+            prev = float(anchor)
+        elif (tgt is not None and len(leads) and leads[0] == 0.0
+              and np.isfinite(tgt[0])):
             prev = float(tgt[0])
         else:
             continue
@@ -410,6 +437,23 @@ class Autoregressive(ForecastArchitecture):
                                   self.features_, self.step_, self.native_,
                                   initial=initial,
                                   bounds=getattr(self, "bounds_", None))
+
+    def needs_columns(self):
+        """The recursion has to start somewhere, and that seed is a predictor.
+
+        Left without one, `roll_within_origin` falls back to the first issued
+        row's OBSERVED target. RW is a deaccumulated flux and undefined at
+        lead 0, so the smallest surviving lead is 3 -- making that fallback the
+        truth three hours AFTER the forecast was issued, which no forecaster
+        holds at issue time. `Anchored` and `DampedPersistence` have always
+        declared `anchor_obs` for exactly this reason; the recursive pair never
+        did, and so were scored from a seed they could not have had.
+
+        Declaring it puts them on the same footing as everything else in the
+        pool: `backtest` drops the origins with no reading at their own issue
+        time and COUNTS them, rather than quietly scoring them off the future.
+        """
+        return ["anchor_obs"]
 
 
 class AutoregressiveSampled(ForecastArchitecture):
@@ -543,6 +587,23 @@ class AutoregressiveSampled(ForecastArchitecture):
             self.step_, self.native_, initial=initial,
             teacher_forced=teacher_forced,
             bounds=getattr(self, "bounds_", None))
+
+    def needs_columns(self):
+        """The recursion has to start somewhere, and that seed is a predictor.
+
+        Left without one, `roll_within_origin` falls back to the first issued
+        row's OBSERVED target. RW is a deaccumulated flux and undefined at
+        lead 0, so the smallest surviving lead is 3 -- making that fallback the
+        truth three hours AFTER the forecast was issued, which no forecaster
+        holds at issue time. `Anchored` and `DampedPersistence` have always
+        declared `anchor_obs` for exactly this reason; the recursive pair never
+        did, and so were scored from a seed they could not have had.
+
+        Declaring it puts them on the same footing as everything else in the
+        pool: `backtest` drops the origins with no reading at their own issue
+        time and COUNTS them, rather than quietly scoring them off the future.
+        """
+        return ["anchor_obs"]
 
 
 class OriginAnchored(ForecastArchitecture):
