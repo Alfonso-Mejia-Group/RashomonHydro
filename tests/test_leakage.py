@@ -307,3 +307,89 @@ def test_the_probe_is_blind_to_lookahead_and_that_is_expected():
     # Documented rather than executed as a failure: the point is the
     # boundary of what this file proves, which belongs in words.
     assert True
+
+
+# --------------------------------------------------------------------------- #
+# Where the recursion starts
+#
+# `test_the_probe_is_blind_to_lookahead_and_that_is_expected` above names the
+# gap these fill: a look-ahead leak is invisible to the permutation probe,
+# because shuffling destroys the very ordering that makes it a leak. The seed
+# of a recursive rollout is exactly that kind of leak, and it went unnoticed
+# until an outside reviewer re-ran the forecast half in December 2026.
+# --------------------------------------------------------------------------- #
+
+class _Echo:
+    """A one-step model that returns its own lag, unchanged.
+
+    With an identity step the entire rolled trajectory IS the seed, so the
+    trace reports precisely what the recursion started from -- which is the
+    only thing these tests ask about.
+    """
+
+    def predict(self, row):
+        return np.asarray([float(row["_prev"].iloc[0])])
+
+
+def _seeded_frame(leads, *, anchor=np.nan, target=99.0):
+    """One origin, with a deliberately misleading observed target.
+
+    `target` is what the old code seized on. It sits far from `anchor` so the
+    two can never be confused in an assertion.
+    """
+    from guntersville import config as gcfg
+
+    f = pd.DataFrame({
+        "analysis_time": pd.Timestamp("2024-06-01"),
+        "lead_hour": np.asarray(leads, dtype="float64"),
+        "x": 0.0,
+        gcfg.TARGET: float(target),
+    })
+    if np.isfinite(anchor):
+        f["anchor_obs"] = float(anchor)
+    return f
+
+
+def _roll(frame):
+    from guntersville.forecast import roll_within_origin
+
+    return roll_within_origin(_Echo(), frame, ["x"], ["x", "_prev"],
+                              step=3.0, native=3.0)
+
+
+def test_the_recursion_starts_from_the_anchor_not_the_first_lead():
+    """THE C2 probe.
+
+    RW is a deaccumulated flux and undefined at lead 0, so the real archive's
+    smallest surviving lead is 3 -- and the recursion used to seed from the
+    observation three hours AFTER issue. Here the anchor says 10 and that
+    future observation says 99: a trace of 99s is the leak, 10s is a forecast.
+    """
+    got = _roll(_seeded_frame([3, 6, 9], anchor=10.0))
+    assert np.allclose(got, 10.0), f"expected the anchor, got {got}"
+    assert not np.any(np.isclose(got, 99.0)), "seeded from the future"
+
+
+def test_a_lead_zero_row_may_still_seed_the_recursion():
+    """Frames that carry their own lead-0 row are unaffected: there the target
+    at lead 0 IS the observation at the origin. Those have to keep working, or
+    the fix is bought by breaking every synthetic frame the bench builds."""
+    got = _roll(_seeded_frame([0, 3, 6], target=42.0))
+    assert np.allclose(got, 42.0)
+
+
+def test_an_unanchored_frame_refuses_rather_than_guessing():
+    """No anchor and no lead-0 row leaves nothing legitimate to start from.
+
+    NaN is the point. `backtest` drops these origins and COUNTS them, so they
+    surface in `rows_verified` instead of being scored off a seed the
+    forecaster never held.
+    """
+    got = _roll(_seeded_frame([3, 6, 9]))
+    assert np.all(np.isnan(got))
+
+
+@pytest.mark.parametrize("anchor", [10.0, -5.0, 0.0])
+def test_the_anchor_wins_wherever_it_disagrees_with_the_target(anchor):
+    got = _roll(_seeded_frame([3, 6], anchor=anchor, target=99.0))
+    assert np.allclose(got, anchor)
