@@ -67,13 +67,13 @@ if sys.platform == "win32":
 
 ########### Example #################
 # Standard extraction:
-# python RetrieveGFSForecastData.py --start "2021-01-01" --end "2025-12-31"
+# python scripts/00_retrieve_gfs_forecast.py --start "2021-01-01" --end "2025-12-31"
 # Plot only (all available data; --start/--end optional):
-# python RetrieveGFSForecastData.py --plot-only --vars t2m
+# python scripts/00_retrieve_gfs_forecast.py --plot-only --vars t2m
 # Parallel extraction:
-# python RetrieveGFSForecastData.py --start "2021-01-01" --end "2025-12-31" --parallel --days-per-chunk 7 --max-workers 4
+# python scripts/00_retrieve_gfs_forecast.py --start "2021-01-01" --end "2025-12-31" --parallel --days-per-chunk 7 --max-workers 4
 # Health check:
-# python RetrieveGFSForecastData.py --check-parquet
+# python scripts/00_retrieve_gfs_forecast.py --check-parquet
 #####################################
 
 
@@ -115,7 +115,10 @@ from rashomon import paths as _paths  # noqa: E402
 # GFS_* variables still win where they are set -- they predate this and
 # point at a single directory each, which is finer-grained than a root.
 _DATA = _paths.data_root(_REPO)
-BASE_DIR = os.getenv("GFS_BASE_DIR", str(_DATA / "data" / "gfs" / "parquet_store"))
+# BASE_DIR must agree with guntersville.config.WEATHER_DIR: this script writes
+# the store that the loader reads. They disagreed until 2026-12-10, so a direct
+# run with no --base-dir filled a directory nothing ever read.
+BASE_DIR = os.getenv("GFS_BASE_DIR", str(_DATA / "data" / "weather"))
 PLOTS_DIR = os.getenv("GFS_PLOTS_DIR", str(_DATA / "data" / "gfs" / "plots"))
 
 # Herbie downloads and subsets GRIB into this cache. It can run to many GB, so
