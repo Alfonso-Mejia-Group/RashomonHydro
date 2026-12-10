@@ -28,7 +28,7 @@ PRED_OUTPUTS = DATA_ROOT / "GuntersvillePrediction" / "outputs"
 
 DATA_DIR = DATA_ROOT / "data"
 
-# Weather store written by RetrieveGFSForecastData.py, laid out as
+# Weather store written by scripts/00_retrieve_gfs_forecast.py, laid out as
 #   data/weather/<model>/<site>/<variable>/<year>/<month>/<run>/data.parquet
 # "gfs" holds the forecasts, "gdas" the assimilated analysis used as the
 # historical record.  Keeping both on the same model, grid and point is what
@@ -149,7 +149,7 @@ SEARCH_HORIZONS = [3, 6, 9, 12, 24, 36, 48, 360, 720]
 # so scoring to 120 h would report a horizon shorter than the thing that ships.
 # These are the defaults for forecast.operational_origins and the per-lead
 # architectures; both still take an explicit override.
-FORECAST_HORIZON_HOURS = 384        # = GFS_MAX_LEAD in RetrieveGFSForecastData
+FORECAST_HORIZON_HOURS = 384        # = GFS_MAX_LEAD in scripts/00_retrieve_gfs_forecast.py
 FORECAST_ISSUE_INTERVAL_HOURS = 6   # GFS cycles 00/06/12/18Z
 
 # History required before the first scored origin. One full horizon is the

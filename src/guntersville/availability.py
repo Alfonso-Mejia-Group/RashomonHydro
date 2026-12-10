@@ -274,7 +274,7 @@ class DataInventory:
 # One worked instance -- an example, not the definition
 # --------------------------------------------------------------------------- #
 
-#: GFS is pulled to 384 h (see RetrieveGFSForecastData.py).
+#: GFS is pulled to 384 h (see scripts/00_retrieve_gfs_forecast.py).
 GFS_HORIZON = 384.0
 #: TVA's Riverware operations pre-schedule runs shorter than the GFS horizon, so
 #: reservoir inputs bound the usable forecast length before meteorology does.
@@ -314,7 +314,7 @@ def bfn_inventory(
                                frozenset({ASSIMILATION}),
                                note=f"GFS carries {desc}, but it is not in the "
                                     "current extraction. Adding it to "
-                                    "RetrieveGFSForecastData.py would make this "
+                                    "scripts/00_retrieve_gfs_forecast.py would make this "
                                     "forecast-available."))
 
     for c in cfg.RESERVOIR_COLS:

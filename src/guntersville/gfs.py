@@ -1,6 +1,6 @@
 """Load the NCEP weather store into tidy tables.
 
-Layout written by ``RetrieveGFSForecastData.py``::
+Layout written by ``scripts/00_retrieve_gfs_forecast.py``::
 
     data/weather/<model>/<site>/<variable>/<year>/<month>/<YYYYMMDDHH>/data.parquet
 

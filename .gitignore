@@ -6,7 +6,7 @@
 # ours to version (the thesis bundle, the original R zip). Those stay out.
 
 # --- re-derivable data -------------------------------------------------------
-# 48k parquet files, ~525 MB, rebuilt by RetrieveGFSForecastData.py and
+# 48k parquet files, ~525 MB, rebuilt by scripts/00_retrieve_gfs_forecast.py and
 # gfs.build(). Losing it costs extraction time, not information.
 #
 # Anchored with a leading slash deliberately: a bare `data/` matches a directory

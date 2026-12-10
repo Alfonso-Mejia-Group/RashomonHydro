@@ -19,12 +19,17 @@
 # three that fail -- and every failure used to cost a 21-day ledger entry.
 
 $Project = Split-Path $PSScriptRoot -Parent  # repo root (this script lives in scripts\)
+
+# The store and the logs follow the DATA root, not the code root. They are
+# the same folder unless RASHOMON_DATA_ROOT says otherwise.
+. (Join-Path $PSScriptRoot "_data_root.ps1")
+$DataRoot = Get-DataRoot -RepoRoot $Project
 # Python to run with. $env:PYTHON overrides; otherwise whatever `python`
 # resolves to on PATH. This was an absolute path on one machine, which
 # works for exactly one person and publishes their username to everyone
 # who clones the repository.
 $Python  = if ($env:PYTHON) { $env:PYTHON } else { (Get-Command python -ErrorAction Stop).Source }
-$LogDir  = Join-Path $Project "logs"
+$LogDir  = Join-Path $DataRoot "logs"
 $Lock    = Join-Path $LogDir "gfs_pass.lock"
 
 # A pass that has written nothing for this long is treated as dead, however
@@ -133,20 +138,29 @@ try {
         "--absent-cooldown-days 3",
         "--start `"2021-01-01`"",
         "--end `"2024-12-31 18:00`"",
-        "--base-dir `"$Project\data\weather`"",
+        "--base-dir `"$DataRoot\data\weather`"",
         "--parallel",
         "--days-per-chunk 7",
         "--on-exist skip"
     ) -join " "
 
-    $cmd = "`"$Python`" RetrieveGFSForecastData.py $args > `"$log`" 2>&1"
+    # Absolute, and under its CURRENT name. Commit a7fae84 moved this out
+    # of the repository root and renamed it; the launcher was not updated,
+    # so every pass from 2026-11-27 died instantly on "No such file or
+    # directory" while still logging "pass done" and an exit code. Quoted
+    # and absolute because the pass runs with no guaranteed cwd.
+    $Retrieve = Join-Path $Project "scripts\00_retrieve_gfs_forecast.py"
+    if (-not (Test-Path -LiteralPath $Retrieve)) {
+        throw "GFS extraction script not found at $Retrieve"
+    }
+    $cmd = "`"$Python`" `"$Retrieve`" $args > `"$log`" 2>&1"
     & cmd.exe /c $cmd
     $code = $LASTEXITCODE
 
     $wrote      = @(Select-String -Path $log -Pattern "Wrote "        -SimpleMatch -ErrorAction SilentlyContinue).Count
     $incomplete = @(Select-String -Path $log -Pattern "INCOMPLETE"    -SimpleMatch -ErrorAction SilentlyContinue).Count
     $missing    = @(Select-String -Path $log -Pattern "not available" -SimpleMatch -ErrorAction SilentlyContinue).Count
-    $files      = @(Get-ChildItem (Join-Path $Project "data\weather\gfs") -Recurse -Filter "*.parquet" -ErrorAction SilentlyContinue).Count
+    $files      = @(Get-ChildItem (Join-Path $DataRoot "data\weather\gfs") -Recurse -Filter "*.parquet" -ErrorAction SilentlyContinue).Count
 
     $line = "[{0}] pass done (exit {1}): {2} written, {3} incomplete (retry next pass), {4} unavailable | store now {5}/17532 files" -f `
             (Get-Date -Format s), $code, $wrote, $incomplete, $missing, $files

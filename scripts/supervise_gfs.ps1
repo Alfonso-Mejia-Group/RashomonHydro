@@ -17,8 +17,13 @@
 # and zero output for three and a half hours.
 
 $Project = Split-Path $PSScriptRoot -Parent  # repo root (this script lives in scripts\)
+
+# Logs follow the DATA root so the pass history stays in one place when
+# code and data live in separate folders.
+. (Join-Path $PSScriptRoot "_data_root.ps1")
+$DataRoot = Get-DataRoot -RepoRoot $Project
 $Pass    = Join-Path $Project "scripts\run_gfs_pass.ps1"
-$LogDir  = Join-Path $Project "logs"
+$LogDir  = Join-Path $DataRoot "logs"
 $Summary = Join-Path $LogDir "gfs_passes.log"
 $GapMin  = 5
 
