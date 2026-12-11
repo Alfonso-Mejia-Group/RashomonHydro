@@ -197,7 +197,7 @@ own premise, measured.
 ## Checking it
 
 ```
-python -m pytest                         # 92 tests, ~16s, fits no model
+python -m pytest                         # 225 tests, ~45s, fits no model
 
 python framework/verify_examples.py      # 3 examples, manifests + adapters + plugins
 python framework/test_embargo.py         # the leak measurement

@@ -116,3 +116,96 @@ def test_runtime_is_recorded_but_never_scored():
     names = {m.name for m in tx.METRICS}
     assert "runtime_seconds" not in names
     assert "holdout_runtime_seconds" not in names
+
+
+# --------------------------------------------------------------------------
+# The forecast bench's candidate pool.
+#
+# The pool used to be decided at run time by a wall-clock probe: time each
+# learner on two origins, project every (learner, architecture) pair, skip
+# whatever projected past a seconds budget. The scored metrics were perfectly
+# reproducible, so the determinism above held -- but the SET of candidates was
+# a property of the machine. A regeneration on 2026-12-11 returned 43
+# candidates where the committed bench had 55, same code and same data, just a
+# busier box. Because `taxonomy.py` min-max normalises each axis against the
+# pool actually in contention, losing twelve candidates rescales the normalised
+# score of every candidate that remains, so this was the ranking moving, not
+# merely the pool. The pool is now pinned in `scripts/forecast_pool.json` and
+# only `--repool` changes it.
+#
+# These two tests are the pin's teeth. They are what fails when a learner or an
+# architecture is added and the pool is not re-measured, which is the drift
+# that nothing used to announce.
+# --------------------------------------------------------------------------
+
+def _pool_and_offered():
+    """The pinned pool, and the pairs the repository actually offers."""
+    from conftest import ROOT
+    from guntersville import config as cfg
+    from guntersville import forecast as F
+    from rashomon.repository import build_repository
+
+    doc = json.loads((ROOT / "scripts" / "forecast_pool.json")
+                     .read_text(encoding="utf8"))
+    offered = [f"{card.name}/{arch.name}"
+               for card in build_repository()
+               for arch in F.comparison_set(
+                   card.factory, max_lead=cfg.FORECAST_HORIZON_HOURS)]
+    return doc, offered
+
+
+def test_the_pinned_pool_accounts_for_every_pair_the_repository_offers():
+    """Every offered pair is either scored or excluded, explicitly.
+
+    A pair the pool does not mention would be dropped in silence, which is the
+    whole failure mode. A pool entry the repository no longer offers is a
+    stale pin that would quietly shrink the bench by one.
+    """
+    doc, offered = _pool_and_offered()
+    pinned = set(doc["include"]) | set(doc["exclude"])
+
+    unknown = sorted(set(offered) - pinned)
+    stale = sorted(pinned - set(offered))
+    assert not unknown, (
+        f"{len(unknown)} pair(s) the repository offers are not in "
+        f"scripts/forecast_pool.json: {unknown[:5]}. Re-measure with "
+        f"`python scripts/15_export_forecast_bench.py --repool` and commit it.")
+    assert not stale, (
+        f"{len(stale)} pool entr(ies) name pairs the repository no longer "
+        f"offers: {stale[:5]}. Re-measure with --repool and commit it.")
+    assert not (set(doc["include"]) & set(doc["exclude"])), \
+        "a pair cannot be both scored and excluded"
+    assert len(offered) == len(set(offered)), "pair keys must be unique"
+
+
+def test_the_pinned_pool_is_the_pool_the_committed_bench_was_scored_on():
+    """The payload on disk must match the pin that governs it.
+
+    If these drift apart, the dashboard is showing one pool while the next
+    regeneration would produce another -- and because the axis scores are
+    normalised against the pool, the two are not comparable.
+    """
+    from conftest import ROOT
+    bench = ROOT / "dashboard" / "data" / "bench.json"
+    if not bench.exists():
+        pytest.skip("no bench payload here")
+    d = json.loads(bench.read_text(encoding="utf8"))
+    forecast = d.get("uses", {}).get("forecast")
+    if not forecast:
+        pytest.skip("bench carries no forecast half")
+
+    doc, _ = _pool_and_offered()
+    # The two baselines are unconditional and deliberately not in the pool.
+    baselines = {"Persistence", "DampedPersistence"}
+    scored = [c["model_id"] for c in forecast["candidates"]
+              if c["model_id"] not in baselines]
+
+    # Compared as sets: the pool file is sorted for a clean diff, while the
+    # bench keeps repository order, and `_read_pool` restores that order.
+    assert sorted(scored) == sorted(doc["include"]), (
+        "the committed bench and the pinned pool disagree; "
+        f"bench-only {sorted(set(scored) - set(doc['include']))[:5]}, "
+        f"pool-only {sorted(set(doc['include']) - set(scored))[:5]}")
+    assert (sorted(d["forecast_windows"]["skipped_pairs"])
+            == sorted(doc["exclude"])), \
+        "the bench's skipped_pairs and the pool's exclusions disagree"
