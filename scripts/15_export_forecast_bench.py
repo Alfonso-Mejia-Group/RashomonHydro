@@ -15,8 +15,14 @@ payload as `interim: true` and surfaced in the dashboard. The forecast and
 simulation tasks are therefore NOT on the same partitions yet, and no comparison
 between the two halves is valid until they are.
 
+**The candidate pool is pinned.** Which (learner, architecture) pairs get
+scored is read from `scripts/forecast_pool.json`, not decided at run time. See
+the comment on `_measure_pool`. To change the scope of the bench, re-measure
+with `--repool` and commit the resulting diff.
+
     python scripts/15_export_forecast_bench.py
     python scripts/15_export_forecast_bench.py --origins 80   # cheaper
+    python scripts/15_export_forecast_bench.py --repool       # re-measure cost
 """
 
 from __future__ import annotations
@@ -43,6 +49,7 @@ from rashomon.repository import build_repository      # noqa: E402
 
 BENCH = ROOT / "dashboard" / "data" / "bench.json"
 SERIES = ROOT / "dashboard" / "data" / "forecast_series.json"
+POOL = ROOT / "scripts" / "forecast_pool.json"
 
 # Interim boundaries. Replace with the bench's own (2023-07-01 / 2024-02-01)
 # once the archive reaches them.
@@ -329,6 +336,145 @@ def _score_into(row: dict, series: dict, idx: int, arch, frame, features,
         series.setdefault(str(idx), {})[win] = tr
 
 
+POOL_NOTE = (
+    "Which (learner, architecture) pairs the forecast bench scores. Pinned "
+    "deliberately -- see the comment on `_measure_pool` in "
+    "scripts/15_export_forecast_bench.py. Regenerate with `--repool` and "
+    "commit the diff; that is the only way the scope of the bench changes. "
+    "The two baselines (Persistence, DampedPersistence) are unconditional and "
+    "are not listed here."
+)
+
+
+def _measure_pool(pairs, frame, features, windows, args):
+    """Time every pair and split it into kept and excluded.
+
+    The pairs differ by three orders of magnitude -- a GPR at one model against
+    an MLP at 384 -- and a tag-based rule gets it wrong in both directions:
+    GPR-linear and SVR-linear are both "kernel", but one fits in 0.1 s and the
+    other in 6.8 s. So measure each learner rather than encoding a guess.
+
+    One probe is not enough. The direct architectures cost a fit; the recursive
+    ones cost a Python loop of ~128 single-row `predict` calls per origin, and
+    the scheduled-sampling variants multiply that by `rounds` unrolls taken over
+    the whole TRAINING window, which is far larger than the window being
+    predicted. Scoring them off the direct probe -- they report n_models = 1, so
+    the n_models term does nothing -- underestimated an ExtraTrees
+    scheduled-sampling pair by well over an order of magnitude, and the sweep sat
+    on it for ten minutes before being killed. A learner whose single `predict`
+    is cheap (Ridge) and one whose `predict` evaluates 200 trees differ hugely
+    here and not at all in the direct probe.
+
+    This runs under `--repool` only. It reads the clock, so it must not be what
+    decides the pool on an ordinary run.
+    """
+    print("calibrating learner cost (direct and recursive)...", flush=True)
+    probe = windows["holdout"][:2] or windows["select"][:2]
+
+    def _time(arch):
+        t = time.time()
+        try:
+            F.backtest(arch, frame, features, probe,
+                       train_window_hours=TRAIN_WINDOW_HOURS,
+                       refit_every=REFIT_EVERY)
+            return (time.time() - t) / max(len(probe), 1)
+        except Exception as exc:
+            print(f"    probe failed ({type(exc).__name__}): {str(exc)[:60]}",
+                  flush=True)
+            return float("inf")
+
+    unit, unit_ar = {}, {}
+    for card in {c.name: c for c, _ in pairs}.values():
+        unit[card.name] = _time(F.Anchored(F.SingleModel(card.factory,
+                                                         name="single")))
+        unit_ar[card.name] = _time(F.Autoregressive(card.factory))
+        print(f"  {card.name:<22}{unit[card.name]:>8.2f} s direct "
+              f"{unit_ar[card.name]:>9.2f} s recursive", flush=True)
+
+    n_org = sum(len(v) for v in windows.values())
+
+    def projected(card, arch):
+        """Seconds this pair should take, from whichever probe matches it."""
+        name = arch.name
+        if "autoregressive" in name:
+            cost = unit_ar[card.name] * n_org
+            # Scheduled sampling refits `rounds` times and unrolls over the
+            # training window between each, so it is several times the plain
+            # recursive cost rather than equal to it.
+            rounds = int(getattr(arch, "rounds", 1))
+            if rounds > 1:
+                cost *= rounds * 2
+            return cost
+        return unit[card.name] * n_org * max(arch.n_models, 1) ** 0.75
+
+    keep, drop = [], {}
+    for card, arch in pairs:
+        key = f"{card.name}/{arch.name}"
+        est = projected(card, arch)
+        if est > args.budget:
+            drop[key] = (f"~{est / 60:.0f} min projected "
+                         f"({arch.n_models} fitted objects) against a "
+                         f"{args.budget / 60:.0f} min budget")
+            print(f"  drop {key}: {drop[key]}", flush=True)
+        else:
+            keep.append(key)
+    return keep, drop
+
+
+def _write_pool(path, keep, drop, args) -> None:
+    """Record the measured pool. Deliberately records no machine identity:
+    the point of the file is that the pool stops depending on the machine."""
+    path.write_text(json.dumps({
+        "schema": 1,
+        "note": POOL_NOTE,
+        "measured": {
+            "generated": pd.Timestamp.utcnow().strftime("%Y-%m-%d %H:%M UTC"),
+            "budget_seconds": args.budget,
+            "origins": args.origins,
+            "learners": args.learners,
+        },
+        "include": sorted(keep),
+        "exclude": {k: drop[k] for k in sorted(drop)},
+    }, indent=1, ensure_ascii=False) + "\n", encoding="utf8")
+    print(f"wrote {len(keep)} scored and {len(drop)} excluded pairs to "
+          f"{path.name} -- review the diff and commit it", flush=True)
+
+
+def _read_pool(path, pairs):
+    """Honour the pinned pool, or refuse to run.
+
+    A pin that tolerates drift is not a pin: the failure it exists to prevent is
+    a pool that quietly loses members. So a pair the repository offers and the
+    file does not mention, or a pair the file names and the repository no longer
+    offers, stops the run. `--learners linear` legitimately leaves most of the
+    file unused, so only cards actually in play this run can be stale.
+    """
+    doc = json.loads(path.read_text(encoding="utf8"))
+    include, exclude = set(doc.get("include", [])), dict(doc.get("exclude", {}))
+    offered = [f"{card.name}/{arch.name}" for card, arch in pairs]
+
+    in_play = {k.split("/", 1)[0] for k in offered}
+    unknown = sorted(k for k in offered if k not in include and k not in exclude)
+    stale = sorted(k for k in (include | set(exclude))
+                   if k.split("/", 1)[0] in in_play and k not in set(offered))
+    if unknown or stale:
+        raise SystemExit(
+            f"{path.name} no longer describes the repository.\n"
+            + (f"  offered but not in the pool: {unknown}\n" if unknown else "")
+            + (f"  in the pool but no longer offered: {stale}\n" if stale else "")
+            + "  re-measure with --repool, then review and commit the diff.")
+
+    keep = [k for k in offered if k in include]
+    drop = {k: exclude[k] for k in offered if k in exclude}
+    basis = doc.get("measured", {})
+    print(f"pool pinned by {path.name}: {len(keep)} pairs scored, "
+          f"{len(drop)} excluded (measured "
+          f"{basis.get('generated', 'date unknown')} at a "
+          f"{float(basis.get('budget_seconds', 0)) / 60:.0f} min budget)",
+          flush=True)
+    return keep, drop
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--origins", type=int, default=120,
@@ -340,8 +486,15 @@ def main() -> int:
                          "'linear' for the complexity-class 1-2 cards only")
     ap.add_argument("--budget", type=float, default=240.0,
                     help="seconds a single (learner, architecture) pair may cost "
-                         "before it is skipped; each pair's cost is measured, "
-                         "not guessed from its tags")
+                         "before it is excluded from the pool. Consulted only "
+                         "under --repool: an ordinary run obeys the pinned pool "
+                         "and ignores this")
+    ap.add_argument("--pool", default=None,
+                    help=f"pinned candidate pool (default {POOL.name})")
+    ap.add_argument("--repool", action="store_true",
+                    help="re-measure every pair's cost and rewrite the pool "
+                         "file. Changes the scope of the bench, so the diff is "
+                         "meant to be reviewed and committed")
     args = ap.parse_args()
 
     # The forecast half used to be one bare Ridge applied to every architecture,
@@ -424,61 +577,40 @@ def main() -> int:
     candidates, series, skipped = [], {}, []
     idx = -1
 
-    # Cost guard. The pairs differ by three orders of magnitude -- a GPR at one
-    # model against an MLP at 384 -- and a tag-based rule gets it wrong in both
-    # directions: GPR-linear and SVR-linear are both "kernel", but one fits in
-    # 0.1 s and the other in 6.8 s. So measure each learner once on the cheapest
-    # architecture and project from that, rather than encoding a guess.
-    # Cost guard, measured on BOTH code paths.
+    # Which pairs the bench scores. PINNED, not discovered.
     #
-    # One probe is not enough. The direct architectures cost a fit; the
-    # recursive ones cost a Python loop of ~128 single-row `predict` calls per
-    # origin, and the scheduled-sampling variants multiply that by `rounds`
-    # unrolls taken over the whole TRAINING window, which is far larger than the
-    # window being predicted. Scoring them off the direct probe -- they report
-    # n_models = 1, so the n_models term does nothing -- underestimated an
-    # ExtraTrees scheduled-sampling pair by well over an order of magnitude, and
-    # the sweep sat on it for ten minutes before being killed. A learner whose
-    # single `predict` is cheap (Ridge) and one whose `predict` evaluates 200
-    # trees differ hugely here and not at all in the direct probe.
-    print("calibrating learner cost (direct and recursive)...", flush=True)
-    probe = windows["holdout"][:2] or windows["select"][:2]
+    # This used to be decided at run time: time each learner on two origins,
+    # project every pair's cost, skip whatever projected past --budget. That
+    # makes the candidate pool a property of the machine. A regeneration on
+    # 2026-12-11 returned 43 candidates where the committed bench had 55 --
+    # same code, same data, same arguments, just a busier box -- and the twelve
+    # it dropped were the borderline-expensive ones that sit right at the
+    # threshold. That is not a cosmetic difference: `taxonomy.py` min-max
+    # normalises each axis against "the pool that is actually in contention",
+    # so losing twelve candidates silently rescales the normalised score of
+    # every candidate that remains. Reruns had only ever looked bit-identical
+    # because nobody had rerun under a different load.
+    #
+    # The measurement still happens -- a tag-based guess gets the cost wrong in
+    # both directions -- but it no longer decides anything at run time.
+    # `--repool` measures and writes the pool to a tracked file; an ordinary run
+    # reads that file and obeys it, clock untouched. The pool is then a declared
+    # property of the experiment: it diffs in version control when it changes,
+    # and it reproduces on any machine at any load.
+    pairs = [(card, arch)
+             for card in chosen
+             for arch in F.comparison_set(
+                 card.factory, max_lead=cfg.FORECAST_HORIZON_HOURS)]
+    pool_path = Path(args.pool) if args.pool else POOL
+    if args.repool or not pool_path.exists():
+        why = "--repool" if args.repool else f"no pool file at {pool_path}"
+        print(f"measuring the pool ({why})", flush=True)
+        _write_pool(pool_path, *_measure_pool(pairs, frame, features, windows,
+                                              args), args=args)
+    # Read it back either way, so a freshly written pool goes through the same
+    # validation an inherited one does.
+    keep, drop = _read_pool(pool_path, pairs)
 
-    def _time(arch):
-        t = time.time()
-        try:
-            F.backtest(arch, frame, features, probe,
-                       train_window_hours=TRAIN_WINDOW_HOURS,
-                       refit_every=REFIT_EVERY)
-            return (time.time() - t) / max(len(probe), 1)
-        except Exception as exc:
-            print(f"    probe failed ({type(exc).__name__}): {str(exc)[:60]}",
-                  flush=True)
-            return float("inf")
-
-    unit, unit_ar = {}, {}
-    for card in chosen:
-        unit[card.name] = _time(F.Anchored(F.SingleModel(card.factory,
-                                                         name="single")))
-        unit_ar[card.name] = _time(F.Autoregressive(card.factory))
-        print(f"  {card.name:<22}{unit[card.name]:>8.2f} s direct "
-              f"{unit_ar[card.name]:>9.2f} s recursive", flush=True)
-
-    n_org = sum(len(v) for v in windows.values())
-
-    def projected(card, arch):
-        """Seconds this pair should take, from whichever probe matches it."""
-        name = arch.name
-        if "autoregressive" in name:
-            cost = unit_ar[card.name] * n_org
-            # Scheduled sampling refits `rounds` times and unrolls over the
-            # training window between each, so it is several times the plain
-            # recursive cost rather than equal to it.
-            rounds = int(getattr(arch, "rounds", 1))
-            if rounds > 1:
-                cost *= rounds * 2
-            return cost
-        return unit[card.name] * n_org * max(arch.n_models, 1) ** 0.75
 
     # Persistence first, and exactly once: it has no learner, so emitting it
     # inside the learner loop would put twelve identical baselines in the pool
@@ -502,24 +634,22 @@ def main() -> int:
         print(f"  {label + ' (baseline)':<40} select RMSE "
               f"{_fmt(prow.get('rmse'))}   holdout {_fmt(prow.get('holdout_rmse'))}", flush=True)
 
-    for card in chosen:
-        archs = F.comparison_set(card.factory, max_lead=cfg.FORECAST_HORIZON_HOURS)
-        for arch in archs:
-            est = projected(card, arch)
-            if est > args.budget:
-                print(f"  skip {card.name}/{arch.name}: ~{est/60:.0f} min "
-                      f"projected ({arch.n_models} fitted objects), "
-                      f"budget {args.budget/60:.0f} min", flush=True)
-                skipped.append(f"{card.name}/{arch.name}")
-                continue
-            idx += 1
-            row = _row(card, arch, features)
-            _score_into(row, series, idx, arch, frame, features, windows,
-                        ref_fn, args)
-            series.setdefault(str(idx), {})["model_id"] = row["model_id"]
-            candidates.append(row)
-            print(f"  {row['model_id']:<40} select RMSE "
-                  f"{_fmt(row.get('rmse'))}   holdout {_fmt(row.get('holdout_rmse'))}", flush=True)
+    kept = set(keep)
+    for card, arch in pairs:
+        key = f"{card.name}/{arch.name}"
+        if key not in kept:
+            print(f"  skip {key}: excluded by the pool "
+                  f"({drop.get(key, 'no reason recorded')})", flush=True)
+            skipped.append(key)
+            continue
+        idx += 1
+        row = _row(card, arch, features)
+        _score_into(row, series, idx, arch, frame, features, windows,
+                    ref_fn, args)
+        series.setdefault(str(idx), {})["model_id"] = row["model_id"]
+        candidates.append(row)
+        print(f"  {row['model_id']:<40} select RMSE "
+              f"{_fmt(row.get('rmse'))}   holdout {_fmt(row.get('holdout_rmse'))}", flush=True)
 
 
     bench = json.loads(BENCH.read_text(encoding="utf8"))
@@ -537,6 +667,10 @@ def main() -> int:
         "train_window_hours": TRAIN_WINDOW_HOURS,
         "horizon_hours": cfg.FORECAST_HORIZON_HOURS,
         "skipped_pairs": skipped,
+        "pool": {"file": pool_path.name,
+                 "measured": json.loads(
+                     pool_path.read_text(encoding="utf8")).get(
+                         "measured", {})},
     }
     BENCH.write_text(json.dumps(bench, indent=1, ensure_ascii=False), encoding="utf8")
 
