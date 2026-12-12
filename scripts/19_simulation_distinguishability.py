@@ -63,14 +63,14 @@ SEED = 0
 WINDOW = "holdout"
 
 
-def residuals(series: dict) -> dict:
-    """model_id -> (timestamps, errors) on the held-out window."""
+def residuals(series: dict, window: str = WINDOW) -> dict:
+    """model_id -> (timestamps, errors) on `window`."""
     frames = series.get("frames") or {}
     entries = (series.get("series") or {}).get("simulation") or {}
     out: dict = {}
     for e in entries.values():
-        w = (frames.get(e.get("frame")) or {}).get(WINDOW) or {}
-        t, obs, pred = w.get("t"), w.get("obs"), e.get(WINDOW)
+        w = (frames.get(e.get("frame")) or {}).get(window) or {}
+        t, obs, pred = w.get("t"), w.get("obs"), e.get(window)
         if not t or not pred or len(pred) != len(t) or len(obs) != len(t):
             continue
         o = np.array([np.nan if v is None else v for v in obs], dtype="float64")
@@ -112,7 +112,25 @@ def main() -> int:
         print("series.json and bench.json are from different runs; re-run 13.")
         return 1
 
-    rmse = {k: float(np.sqrt((v[1] ** 2).mean())) for k, v in resid.items()}
+    # The leader comes from the SELECT window; the verdicts are measured on
+    # the hold-out. Choosing it by hold-out RMSE and then testing every
+    # candidate against it on those same hold-out rows is selection and
+    # inference on one sample -- the winner of a noisy maximum is biased
+    # upward by construction, so the gaps to it are overstated and genuine
+    # ties are called apart. Measured on a null of 30 equally good candidates
+    # that ran at 36% false "distinguishable" against a nominal 5%; with the
+    # leader pre-specified the same test gives 7%. It is also what the README
+    # promises: "the test partition is reported from, never selected on".
+    sel = residuals(series, "select")
+    rmse = {k: float(np.sqrt((v[1] ** 2).mean()))
+            for k, v in sel.items() if k in resid}
+    if not rmse:
+        # Falling back to the hold-out here would quietly restore the very
+        # bug this guard exists to prevent, so it refuses instead.
+        print("REFUSING: no candidate carries a usable SELECT trace, so the "
+              "leader could only be chosen on the window the verdicts are "
+              "measured on. Re-run script 13 to export both windows.")
+        return 1
     leader = min(rmse, key=rmse.get)
     verdicts = unc.leader_verdicts(resid, leader, draws=DRAWS, seed=SEED)
 
@@ -131,7 +149,8 @@ def main() -> int:
     bench.setdefault("uses", {}).setdefault("simulation", {})["leader_id"] = leader
     BENCH.write_text(json.dumps(bench, separators=(",", ":")), encoding="utf8")
 
-    print(f"leader by {WINDOW} RMSE: {leader}  ({rmse[leader]:.4f})")
+    print(f"leader by select RMSE: {leader}  ({rmse[leader]:.4f}); "
+          f"verdicts measured on {WINDOW}")
     print(f"  {unc.summarise(verdicts)}")
     graded = [v for v in verdicts.values() if v and "distinguishable" in v]
     if graded:

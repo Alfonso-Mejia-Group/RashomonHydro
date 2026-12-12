@@ -68,8 +68,16 @@ def build(cand):
     return None
 
 
-ranked = sorted([c for c in cands if c.get("holdout_rmse") is not None],
-                key=lambda c: c["holdout_rmse"])[:TOP_N]
+# BOTH the shortlist and the leader come from the SELECT window, and the
+# verdicts are then measured on the hold-out. Ranking by `holdout_rmse` and
+# testing on the same hold-out is selection and inference on one sample: the
+# winner of a noisy maximum is biased upward by construction, so every gap to
+# it is overstated and real ties get called apart. On a null of 30 equally
+# good candidates that ran at 36% false "distinguishable" against a nominal
+# 5%; pre-specifying the leader brings it to 7%. Screening the top N on the
+# hold-out is the same peek one step earlier, so it moves too.
+ranked = sorted([c for c in cands if c.get("rmse") is not None],
+                key=lambda c: c["rmse"])[:TOP_N]
 print(f"re-scoring {len(ranked)} candidates on {len(hold)} hold-out origins\n", flush=True)
 
 errs = {}

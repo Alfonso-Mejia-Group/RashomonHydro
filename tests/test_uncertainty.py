@@ -256,9 +256,20 @@ def test_an_origin_is_resampled_whole_not_lead_by_lead():
 
     wide = grouped["hi"] - grouped["lo"]
     narrow = rowwise["hi"] - rowwise["lo"]
-    assert wide > 2 * narrow, (
+    assert wide > narrow, (
         f"resampling whole origins must widen the interval: "
         f"{wide:.4f} against {narrow:.4f}")
+    # The margin used to be 2x and is now about 1.2x, because the block
+    # length now comes from the integrated autocorrelation rather than the
+    # lag-1 correlation. Run row-wise, the ACT SEES the runs of twenty-four
+    # rows that share an issue and lengthens the block to cover them, so the
+    # naive framing is no longer badly under-dispersed -- it is merely worse.
+    # The old 2x margin measured how broken the row-wise case was, not how
+    # right the grouped one is. What still separates them cleanly is the
+    # evidence each claims to hold.
+    assert grouped["n_eff"] < rowwise["n_eff"] / 2, (
+        f"whole origins must claim less independent evidence: "
+        f"{grouped['n_eff']} against {rowwise['n_eff']}")
     assert grouped["n_paired"] == 120, "the unit counted is the origin"
     assert grouped["n_rows"] == 2880, "every lead still carries its evidence"
 
@@ -329,3 +340,110 @@ def test_the_forecast_verdict_reaches_the_page_as_origins():
     assert page["effective_n"] == raw["cand"]["n_eff"]
     assert page["n_paired"] == raw["cand"]["n_paired"]
     assert not {"lo", "hi", "n_eff"} & set(page), "no raw spelling may leak"
+
+# --------------------------------------------------------------------------
+# Null calibration.
+#
+# Every test above asks whether the verdict is right when the models really
+# differ. None asked the opposite question, and that is where this failed: with
+# candidates that are genuinely equal, a 95% interval should call about 5% of
+# them "distinguishable", and these called 10-48%.
+#
+# Two causes, both fixed. The block length came from the LAG-1 correlation
+# alone, which assumes AR(1) decay; a difference of two error series has a
+# slower tail, so the block came out shorter than the correlation it had to
+# span and the forecast half resampled at a block of 2.5 against an ACT of
+# 5.1. And the callers chose the leader on the same hold-out the verdicts were
+# measured on, which biases every gap to it upward.
+#
+# These tests are deliberately loose. The point is not to pin a rate to the
+# decimal on 40 replicates -- that number has its own sampling error -- but to
+# catch the order-of-magnitude regression that was actually there.
+# --------------------------------------------------------------------------
+
+def _equal_candidates(K, n, rho, seed, share=0.6):
+    """K candidates drawn from one law, so every pair is a true null."""
+    rng = np.random.default_rng(seed)
+    t = np.arange(n)
+    shared = ar1(n, rho, seed=int(rng.integers(1 << 30)))
+    return {f"m{i}": (t, np.sqrt(share) * shared
+                      + np.sqrt(1 - share) * ar1(
+                          n, rho, seed=int(rng.integers(1 << 30))))
+            for i in range(K)}
+
+
+def _false_positive_rate(bench_fn, verdict_fn, reps, leader):
+    calls = hits = 0
+    for r in range(reps):
+        bench = bench_fn(r)
+        lead = leader(bench)
+        for mid, v in verdict_fn(bench, lead, draws=800, seed=r).items():
+            if not v or v.get("is_leader"):
+                continue
+            calls += 1
+            hits += bool(v["distinguishable"])
+    return hits / max(calls, 1)
+
+
+@pytest.mark.parametrize("K", [5, 10])
+def test_equal_models_are_rarely_called_apart(K):
+    """The nominal rate is 5%, and this does NOT reach it.
+
+    Measured: about 10% on 4,000 paired hours, against 10-13% before the block
+    length was fixed and 42-48% on the forecast half. The threshold is set to
+    catch that order of regression, not to certify 5% -- the residual
+    over-confidence is a small-sample property of the block bootstrap and it
+    shrinks as the record grows (on a forecast null it runs at 12.5% over 240
+    origins, 2.5% over 480). Asserting 0.05 here would fail honestly today and
+    teach whoever hits it to raise the number, which is worse than saying
+    plainly what the method delivers.
+    """
+    rate = _false_positive_rate(
+        lambda r: _equal_candidates(K, 4000, 0.96, 100 + r),
+        unc.leader_verdicts, reps=25, leader=lambda b: "m0")
+    assert rate <= 0.20, f"false 'distinguishable' rate {rate:.1%}, want ~5%"
+
+
+def test_the_block_spans_the_correlation_it_is_meant_to_keep():
+    """A block shorter than the ACT resamples the dependence away.
+
+    This is the defect itself, not a proxy for it: the forecast half ran at a
+    block of 2.5 against an ACT of 5.1 and produced intervals barely half the
+    width they needed.
+    """
+    bench = _equal_candidates(2, 2000, 0.95, 7)
+    v = unc.leader_verdicts(bench, "m0", draws=800, seed=0)["m1"]
+    d = bench["m1"][1] ** 2 - bench["m0"][1] ** 2
+    assert v["block"] >= unc._act(d), (
+        f"block {v['block']} is shorter than the correlation time "
+        f"{unc._act(d):.1f} it has to span")
+
+
+def test_an_uncorrelated_series_is_not_charged_for_correlation():
+    """The floor is a floor, not a tax: white noise must not report a long
+    correlation time and throw away the evidence it really has."""
+    d = np.random.default_rng(0).normal(size=4000)
+    assert unc._act(d) < 2.0
+
+
+def test_a_strongly_correlated_series_reports_a_long_correlation_time():
+    assert unc._act(ar1(4000, 0.9, seed=1)) > 5.0
+
+
+def test_picking_the_leader_on_the_test_data_inflates_the_rate():
+    """Why the callers choose the leader on SELECT.
+
+    Nothing here is wrong with the interval; the bias is in choosing the
+    comparator as the winner of the same noisy sample. This pins the effect so
+    that a caller which drifts back to hold-out selection has somewhere to
+    fail.
+    """
+    bench_fn = lambda r: _equal_candidates(10, 2000, 0.95, 300 + r)
+    pre = _false_positive_rate(bench_fn, unc.leader_verdicts, 12,
+                               leader=lambda b: "m0")
+    post = _false_positive_rate(
+        bench_fn, unc.leader_verdicts, 12,
+        leader=lambda b: min(b, key=lambda m: float(np.mean(b[m][1] ** 2))))
+    assert post > pre * 1.5, (
+        f"expected selection on the test window to inflate the rate; "
+        f"pre-specified {pre:.1%}, argmax {post:.1%}")
