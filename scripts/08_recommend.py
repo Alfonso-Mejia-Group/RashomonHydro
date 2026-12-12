@@ -6,6 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import numpy as np, pandas as pd
 from guntersville import availability as av, config as cfg, data as gdata, features as feat
 from guntersville.framework import Criteria, SearchSpace, recommend
+from rashomon import transforms as tfm
 pd.set_option("display.width", 250)
 
 # ---- what the user supplies ------------------------------------------------ #
@@ -20,8 +21,14 @@ FEATURE_SETS = {n: feat.feature_set_columns(frame, n)
 SEL = pd.Timestamp("2023-07-01", tz="UTC")
 TEST = pd.Timestamp("2024-02-01", tz="UTC")
 DRIFT = pd.Timestamp("2024-09-15", tz="UTC")     # target sensor fails here
-train = frame.date < SEL
-select = (frame.date >= SEL) & (frame.date < TEST)
+
+# The window above is right-aligned and so reaches only backwards, which leaves
+# the interpolation gap as the whole embargo: na_approx fills across gaps up to
+# INTERP_MAXGAP and fills them bidirectionally, so a gap ending just before a
+# boundary can be filled from a reading just after it. Twelve hours, not zero.
+GAP = pd.Timedelta(hours=tfm.embargo_hours([72], ["right"], cfg.INTERP_MAXGAP))
+train = frame.date < SEL - GAP
+select = (frame.date >= SEL) & (frame.date < TEST - GAP)
 test = (frame.date >= TEST) & (frame.date < DRIFT)
 
 space = SearchSpace(sparsity_months=(3, 12, None))
@@ -45,6 +52,7 @@ for label, crit in [
                        "n_inputs_required": 0.10},
               description="Degradation on a short record is the binding concern.")),
 ]:
+    # Ranking reads `select`; `test` is scored once and read afterwards.
     rec = recommend(frame, TARGET, FEATURE_SETS, train, select, test,
                     criteria=crit, space=space, inventory=inventory)
     print("\n" + "#" * 96); print("# " + label); print("#" * 96)

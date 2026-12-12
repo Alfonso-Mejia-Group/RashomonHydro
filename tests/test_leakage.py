@@ -393,3 +393,192 @@ def test_an_unanchored_frame_refuses_rather_than_guessing():
 def test_the_anchor_wins_wherever_it_disagrees_with_the_target(anchor):
     got = _roll(_seeded_frame([3, 6], anchor=anchor, target=99.0))
     assert np.allclose(got, anchor)
+
+
+# --------------------------------------------------------------------------- #
+# Does the test block decide anything?
+#
+# The probes above ask whether a model learned something it should not have.
+# This asks a different question, and the one that caught C6: whether the
+# PIPELINE read the test block before it chose. No permutation can see that --
+# shuffling the target leaves the leak in place, because the leak is not in the
+# data, it is in which number the code ranked on.
+#
+# So it is asked directly. Run the same search twice against two DIFFERENT test
+# blocks and compare. Anything that decides must come out bit-identical; only
+# the two columns that report may move. Until December 2026 almost every column
+# moved, because `loss` held the test MSE and the Rashomon set, the sparsity
+# curve, the uncertainty report and the final ranking all read it.
+# --------------------------------------------------------------------------- #
+
+@pytest.fixture(scope="module")
+def split_record():
+    """Four years of hourly data with a learnable relationship, and dates.
+
+    Long enough that train, select and two disjoint test blocks each carry
+    more rows than the framework's own 200-row floor for a sparsity refit.
+    """
+    rng = np.random.default_rng(7)
+    idx = pd.date_range("2020-01-01", periods=24 * 365 * 4, freq="h", tz=TZ)
+    h = np.arange(len(idx))
+    drive = 15 + 8 * np.sin(2 * np.pi * h / (24 * 365.25)) + 3 * np.sin(2 * np.pi * h / 24)
+    return pd.DataFrame({
+        "date": idx,
+        "y": drive + rng.normal(0, 0.4, len(idx)),
+        "x1": drive + rng.normal(0, 0.5, len(idx)),
+        "x2": drive * 0.5 + rng.normal(0, 0.5, len(idx)),
+    })
+
+
+#: The only columns a different test block is allowed to move.
+REPORTED_ONLY = {"holdout_mse", "test_rmse"}
+
+
+def _evaluate_against(frame, test_lo, test_hi):
+    from guntersville.framework import SearchSpace, evaluate_candidates
+
+    d = frame["date"]
+    sel_lo = pd.Timestamp("2022-01-01", tz=TZ)
+    sel_hi = pd.Timestamp("2022-07-01", tz=TZ)
+    return evaluate_candidates(
+        frame, "y", {"both": ["x1", "x2"]},
+        d < sel_lo, (d >= sel_lo) & (d < sel_hi), (d >= test_lo) & (d < test_hi),
+        # Small on purpose: the question is which BLOCK each number came from,
+        # and one family answers it as completely as nine.
+        SearchSpace(families=("GLM", "PCR"), pcr_fractions=(0.5, 1.0),
+                    sparsity_months=(3, None)))
+
+
+def test_a_different_test_block_changes_nothing_that_decides(split_record):
+    """THE C6 probe.
+
+    Two runs, identical but for which rows form the test block. Every column
+    that feeds Rashomon membership, the goal ranking or the characterisation
+    has to be identical to the bit; if one moves, the test block had a say in
+    a decision it is held out from.
+    """
+    a = _evaluate_against(split_record, pd.Timestamp("2022-07-01", tz=TZ),
+                          pd.Timestamp("2023-01-01", tz=TZ))
+    b = _evaluate_against(split_record, pd.Timestamp("2023-01-01", tz=TZ),
+                          pd.Timestamp("2023-07-01", tz=TZ))
+
+    assert len(a) and len(a) == len(b), "the two runs enumerated different sets"
+    assert list(a.columns) == list(b.columns)
+    assert list(a.model_id) == list(b.model_id)
+
+    moved = [c for c in a.columns
+             if not a[c].equals(b[c]) and c not in REPORTED_ONLY]
+    assert not moved, (
+        f"a different test block moved {moved} -- these decide the Rashomon "
+        f"set and the ranking, so the test block is choosing the winner")
+
+
+def test_the_probe_would_notice_if_the_columns_came_back_from_test(split_record):
+    """A control. Without it the test above passes on a pipeline that scores
+    nothing at all, and would have passed on an empty frame.
+
+    The two reported columns MUST move, because they are the only ones
+    measured on the block being varied. If they do not, the two runs are not
+    actually different and the assertion above proves nothing.
+    """
+    a = _evaluate_against(split_record, pd.Timestamp("2022-07-01", tz=TZ),
+                          pd.Timestamp("2023-01-01", tz=TZ))
+    b = _evaluate_against(split_record, pd.Timestamp("2023-01-01", tz=TZ),
+                          pd.Timestamp("2023-07-01", tz=TZ))
+    for col in sorted(REPORTED_ONLY):
+        assert not a[col].equals(b[col]), (
+            f"{col} is identical across two different test blocks, so the "
+            f"blocks are not different and the C6 probe is vacuous")
+
+
+def test_the_recommendation_itself_is_unmoved_by_the_test_block(split_record):
+    """End to end: the same model is recommended either way.
+
+    The column-level check above is the sharper instrument, but it is a claim
+    about a table. This is the claim a reader cares about -- that the answer
+    does not depend on the data held out from producing it.
+    """
+    from guntersville.framework import Criteria, SearchSpace, recommend
+
+    d = split_record["date"]
+    sel_lo = pd.Timestamp("2022-01-01", tz=TZ)
+    sel_hi = pd.Timestamp("2022-07-01", tz=TZ)
+    space = SearchSpace(families=("GLM", "PCR"), pcr_fractions=(0.5, 1.0),
+                        sparsity_months=(3, None))
+    crit = Criteria(relative_tolerance=0.50)
+
+    picks = []
+    for lo, hi in [("2022-07-01", "2023-01-01"), ("2023-01-01", "2023-07-01")]:
+        rec = recommend(
+            split_record, "y", {"both": ["x1", "x2"], "one": ["x1"]},
+            d < sel_lo, (d >= sel_lo) & (d < sel_hi),
+            (d >= pd.Timestamp(lo, tz=TZ)) & (d < pd.Timestamp(hi, tz=TZ)),
+            criteria=crit, space=space)
+        picks.append((rec.selected.model_id, rec.rashomon.size,
+                      round(float(rec.selected.loss), 12)))
+    assert picks[0] == picks[1], (
+        f"the recommendation changed with the test block: {picks}")
+
+
+# --------------------------------------------------------------------------- #
+# Is the embargo actually applied where the search builds its own split?
+# --------------------------------------------------------------------------- #
+
+def test_the_automatic_search_embargoes_each_window_by_its_own_reach(split_record):
+    """`auto_recommend` builds its own masks, so it has to size its own gap.
+
+    A centred ma-hour window at time t spans t +/- ma/2. Without a gap the
+    last ma/2 hours of the training block are built partly from selection
+    readings and the last ma/2 of the selection block from test ones -- and
+    selection would be reading the very data it is held out from.
+
+    Both alignments are searched here, and the assertion is that the two get
+    DIFFERENT gaps: ma/2 + the interpolation limit for the centred window,
+    the interpolation limit alone for the causal one. A blanket embargo would
+    pass a weaker version of this test while quietly throwing away a week of
+    training data the right-aligned candidates were entitled to; a missing one
+    would give both the smaller gap. Only sizing per transformation gives two.
+
+    The masks are captured rather than inferred from the result, because a
+    result can look clean while the rows behind it were not.
+    """
+    from guntersville import autosearch as asr
+    from guntersville.framework import Criteria, SearchSpace
+
+    MA, GAP = 336, 12
+    seen = []
+
+    def spy(work, target, sets, tr, se, te, space, **kw):
+        seen.append((work.loc[tr, "date"].max(), work.loc[se, "date"].max()))
+        return pd.DataFrame()                 # ends the search immediately
+
+    real, asr.evaluate_candidates = asr.evaluate_candidates, spy
+    try:
+        with pytest.raises(ValueError):       # no candidates, by construction
+            asr.auto_recommend(
+                split_record, "y",
+                pd.Timestamp("2022-01-01", tz=TZ), pd.Timestamp("2022-07-01", tz=TZ),
+                pd.Timestamp("2023-01-01", tz=TZ),
+                criteria=Criteria(), space=SearchSpace(
+                    ma_windows=(MA,), allow_lookahead=True, families=("GLM",)),
+                ma_source_cols=["x1", "x2"], interp_max_gap_hours=GAP,
+                verbose=False)
+    finally:
+        asr.evaluate_candidates = real
+
+    assert len(seen) == 2, f"expected one split per alignment, got {len(seen)}"
+
+    # The masks cut with a strict `<`, so on an hourly grid the last surviving
+    # row sits one step inside the gap. That extra hour is the sampling
+    # interval of the fixture, not slack in the embargo.
+    sel_b = pd.Timestamp("2022-01-01", tz=TZ)
+    test_b = pd.Timestamp("2022-07-01", tz=TZ)
+    want = sorted({pd.Timedelta(hours=GAP + 1),
+                   pd.Timedelta(hours=MA / 2 + GAP + 1)})
+
+    assert sorted({sel_b - tr for tr, _ in seen}) == want, (
+        f"training edges sat {sorted({sel_b - tr for tr, _ in seen})} before "
+        f"the selection boundary; expected {want}")
+    assert sorted({test_b - se for _, se in seen}) == want, (
+        f"selection edges sat {sorted({test_b - se for _, se in seen})} before "
+        f"the test boundary; expected {want}")

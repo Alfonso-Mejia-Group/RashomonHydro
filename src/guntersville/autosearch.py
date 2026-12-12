@@ -23,6 +23,7 @@ import pandas as pd
 
 from rashomon import metrics as gm
 from rashomon import sets as rash
+from rashomon import transforms as tfm
 from .availability import FORECAST, DataInventory
 from .framework import (
     Criteria,
@@ -222,6 +223,7 @@ def auto_recommend(
     inventory: DataInventory = None,
     ma_source_cols: list = None,
     date_col: str = "date",
+    interp_max_gap_hours: float = 0.0,
     verbose: bool = True,
 ) -> Recommendation:
     """Search transformations, feature subsets and models; recommend a pipeline.
@@ -230,6 +232,12 @@ def auto_recommend(
     order -- accuracy requirement first, then hard constraints most recently
     added -- and every softening is recorded on the result rather than applied
     silently.
+
+    Ranking reads the SELECT block only; the test block is scored once and read
+    after the choice. ``interp_max_gap_hours`` should be the gap limit the
+    inputs were interpolated across (``config.INTERP_MAXGAP`` for the reservoir
+    record): linear interpolation is bidirectional, so a pre-boundary gap can
+    be filled from a post-boundary reading and the embargo has to cover it.
     """
     from . import features as feat
 
@@ -243,10 +251,25 @@ def auto_recommend(
         work = feat.add_ma_columns(frame, tf["ma"], align=tf["align"],
                                    source_cols=ma_source_cols)
         work = work.dropna().reset_index(drop=True)
-        tr = work[date_col] < select_start
-        se = (work[date_col] >= select_start) & (work[date_col] < test_start)
+
+        # Embargo each partition's TRAILING edge. A centred window at time t
+        # spans t +/- ma/2, so without this the last ma/2 hours of the train
+        # block carry selection values and the last ma/2 of the select block
+        # carry test ones -- and selection would be reading the very data it
+        # is held out from. Sized by `rashomon.transforms`, which measured the
+        # reach with a step function rather than reasoning about it. Only
+        # trailing edges: a row near the START of a partition looks back into
+        # the previous one, which is past data and legitimate at deployment.
+        gap = pd.Timedelta(hours=tfm.embargo_hours(
+            [tf["ma"]], [tf["align"]], interp_max_gap_hours))
+        tr = work[date_col] < select_start - gap
+        se = ((work[date_col] >= select_start)
+              & (work[date_col] < test_start - gap))
         te = (work[date_col] >= test_start) & (work[date_col] <= test_end)
-        if min(int(tr.sum()), int(se.sum()), int(te.sum())) < 200:
+        # Gate on the partitions that BUILD a candidate, never on the one that
+        # reports it: letting the test block's row count decide what enters the
+        # pool gives it a say in the search, weak but real.
+        if min(int(tr.sum()), int(se.sum())) < 200:
             continue
 
         sets = build_feature_sets(work, target, tr, se, inventory, criteria,
@@ -283,9 +306,10 @@ def auto_recommend(
         best_loss = float(candidates.loss.min())
         relaxations.append(Relaxation(
             "accuracy_threshold", threshold, round(best_loss, 4),
-            f"no candidate reached loss <= {threshold:g}; best achievable is "
-            f"{best_loss:.4f} (RMSE {np.sqrt(best_loss):.3f}). Reported against a "
-            f"{criteria.relative_tolerance:.0%} tolerance around that instead."))
+            f"no candidate reached select loss <= {threshold:g}; best "
+            f"achievable is {best_loss:.4f} (RMSE {np.sqrt(best_loss):.3f}). "
+            f"Reported against a {criteria.relative_tolerance:.0%} tolerance "
+            f"around that instead."))
         rs = rash.rashomon_set(candidates, epsilon=criteria.relative_tolerance,
                                relative=True)
         anchor = (f"a {criteria.relative_tolerance:.0%} tolerance around the best "
@@ -324,11 +348,16 @@ def auto_recommend(
         hyperparameters=str(best.hyperparam),
         training={
             "feature selection": str(best.feature_set),
-            "selection block": "held out; test block never used for any choice",
+            "selection block": "ranked on select; test block read once, after",
             "candidates evaluated": int(len(candidates)),
         },
         metrics={
-            "test RMSE (degC)": f"{np.sqrt(best.loss):.4f}",
+            # The number that chose it and the number that judges it, in that
+            # order. They used to be the same number, printed once.
+            "select RMSE (degC)": f"{np.sqrt(best.loss):.4f}",
+            "test RMSE (degC)":
+                f"{best.test_rmse:.4f}"
+                if np.isfinite(best.get("test_rmse", np.nan)) else "n/a",
             "effective degrees of freedom": f"{best.effective_dof:.2f}",
             "physical inputs required": int(best.n_inputs_required),
             "values to specify": int(best.spec_total),

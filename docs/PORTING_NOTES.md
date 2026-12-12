@@ -430,11 +430,64 @@ the feature set by minimum TEST MSE, then reported that same test set (section
 | block | period | role |
 |---|---|---|
 | train  | 2021-08 to 2023-06 | fitting |
-| select | 2023-07 to 2024-01 | hyperparameter and feature-set choice |
+| select | 2023-07 to 2024-01 | hyperparameter and feature-set choice, ranking |
 | test   | 2024-02 to 2025-01 | reported once, never used for any choice |
 
 The test block is a **complete annual cycle** falling entirely after everything
 used for fitting or selection.
+
+**The third column was a design, not a fact, until December 2026.** An outside
+review found that `guntersville/framework.py` and `scripts/03` named the select
+block, used it for the hyperparameter, and then wrote the TEST MSE into the
+`loss` column -- the one the Rashomon set, the Pareto front, the sparsity
+curve and `apply_goals` all read. So the moving-average window, the feature
+set, Rashomon membership and the final ranking were every one of them decided
+on the block being reported. `scripts/10` had no select block at all, and
+`autosearch.py` printed "test block never used for any choice" while doing it.
+
+What is true now: `loss` holds the SELECT loss everywhere, the test block is
+scored once into `holdout_mse`, and `tests/test_leakage.py` runs the same
+search against two different test blocks and requires every column that
+decides anything to come out bit-identical.
+
+Measured on the 256-candidate assimilation sweep:
+
+| | ranked on test (before) | ranked on select (after) |
+|---|---|---|
+| Rashomon set at MSE <= 1.5 | 160 / 256 | 166 / 256 |
+| best by `loss` | `GPR-linear \| final_temp \| ma72 \| centre` | `SVR-linear \| final_temp_met \| ma72 \| right` |
+| its **reported test RMSE** | **0.7251 degC** | **0.7803 degC** |
+| `assimilation` goal picks | `GPR-linear \| final_temp \| ma72 \| centre` | `GPR-linear \| final_temp_met \| ma24 \| right` |
+| `interpretable` goal picks | the same model | `GPR-linear \| final_temp \| ma336 \| centre` |
+| `data_limited` goal picks | the same model | `GPR-linear \| final_temp \| ma336 \| centre` |
+
+Three things worth reading off that table.
+
+**The honest number is worse by 0.055 degC RMSE**, 7.5%. That is the cost of
+honest selection -- the best candidate on the test block scores 0.7259 and the
+one chosen without looking scores 0.7803 -- and it is precisely what ranking on
+the test block was concealing. The winner's whole select-to-test rise is
++0.393, but most of that is the window: the median rise across all 256
+candidates is +0.292, leaving +0.101 as the winner's curse. Attributing the
+full +0.393 to selection would overstate it nearly fourfold, the same error
+`11_export_dashboard_data.py` documents for the forecast bench.
+
+**The three use cases now disagree.** Before, all three picked the same model,
+because `loss` carries 25-70% of the weight in every standard goal and the
+test-set argmin was far enough ahead on that one axis to dominate the others.
+Goal-directed selection could not do its job while the accuracy axis was
+measured on the block that chose the winner.
+
+**The recommended transform became causal.** The old winner used a centred
+moving average -- a look-ahead transform, legitimate for assimilation but not
+deployable -- and the new one is right-aligned. The embargo itself moved
+almost nothing: that same model scores 0.7251 un-embargoed and 0.7260
+embargoed. The change is the ranking, not the gap.
+
+Each partition's **trailing** edge is embargoed, by `ma/2` for a centred
+window plus `INTERP_MAXGAP` for the bidirectional interpolation, sized by the
+step-function measurement in `rashomon/transforms.py`. Leading edges are left
+alone: looking back into the previous partition is what a deployed model does.
 
 ### 8.2 The resampling stride should match the issue cadence
 
@@ -497,7 +550,10 @@ to maintain, and whether the model admits direct attribution.
 ### 9.2 Robustness under sparse data is measured, not asserted
 
 Given the paper's data-limited framing, each candidate is retrained on shrinking
-training windows (3, 6, 12, 24 months, all) and re-scored on the same test block.
+training windows (3, 6, 12, 24 months, all) and re-scored on the SELECT block.
+It was the test block until December 2026, which made the ratio drawn from it
+-- `robustness`, a weight in every standard goal -- one more way for the test
+data to rank the models.
 The learning curve is reported and reduced to a scalar. A model inside the
 Rashomon set at full data but outside it at 6 months is not a safe choice for a
 newly instrumented site.
@@ -605,13 +661,21 @@ predictive interval turns "the residual looks large" into a testable statement.
 
 |F| = 256 candidates (4 families x 8 feature sets x 4 MA windows x 2 alignments).
 Train 2021-08 to 2023-06, select 2023-07 to 2024-01, test 2024-02 to 2024-09-15
-(stopping at the gage step, section 10). Test used once.
+(stopping at the gage step, section 10), each partition's trailing edge
+embargoed. **Everything below is ranked on select; test is read once,
+afterwards.** The figures in this section were re-measured in December 2026
+when that became true of the code as well as of the design -- see section 8.1
+for what changed and by how much.
 
 ### 11.1 The Rashomon set is large
 
 At the study's own acceptance criterion (MSE <= 1.5 degC^2):
 
-    |R| = 160 / 256      Rashomon ratio = 0.625
+    |R| = 166 / 256      Rashomon ratio = 0.648
+
+Admission is on the SELECT loss. Deciding it on the test loss, as the sweep did
+until December 2026 (section 8.1), gave 160 of 256 -- a set defined by the block
+it was then reported on.
 
 **Nearly two thirds of the enumerated space meets the operational requirement.**
 That is the Semenova/Rudin signal that a simple, interpretable model is very
@@ -621,29 +685,54 @@ The composition is the striking part:
 
 | split | composition of R |
 |---|---|
-| by family | GPR-linear 40, SVR-linear 40, PCR 40, GLM 40 |
-| by MA alignment | centred 80, right-aligned 80 |
+| by family | SVR-linear 42, PCR 42, GPR-linear 41, GLM 41 |
+| by MA alignment | right-aligned 86, centred 80 |
+| by feature set | `final_temp` 32, `final_temp_met` 32, `final_temp_res` 32, `final_temp_res_met` 32, `manual_selection` 32, `final_res_met` 4, `final_met` 2, `final_res` 0 |
 
-Perfectly balanced. **Model family and transform causality are not what
-determines admission -- the feature set is.** Every family clears the bar on the
-feature sets that carry the signal, and none clears it on those that do not.
-This is the paper's thesis in one table: the choice among near-equally-accurate
-models is free to be made on interpretability, robustness and operational cost.
+Near-balanced on the first two splits and all-or-nothing on the third.
+**Model family and transform causality are not what determines admission -- the
+feature set is.** Five feature sets have every one of their 32 candidates
+admitted; `final_res` has none, and the two sets that carry meteorology
+without the depth string scrape in with 4 and 2. The discriminator is whether the set carries the
+depth-string water temperatures, and nothing else comes close. This is the
+paper's thesis in one table: the choice among near-equally-accurate models is
+free to be made on interpretability, robustness and operational cost.
 
 ### 11.2 Best, simplest, most robust
 
-| role | model | RMSE degC | edf |
-|---|---|---|---|
-| most accurate | GPR-linear, `final_temp`, ma=72, centred | **0.725** | 4.5 |
-| simplest (edf) | PCR, `final_temp`, ma=72, centred | 0.793 | **3.0** |
-| most robust | GLM, `final_temp`, ma=336, right | 0.859 | 11.0 |
+Chosen on select; the holdout column chose nothing.
 
-1.5 fewer effective parameters costs +0.068 degC RMSE. Simplicity is nearly free.
+| role | model | select RMSE | holdout RMSE | edf |
+|---|---|---|---|---|
+| most accurate | SVR-linear, `final_temp_met`, ma=72, right | **0.387** | 0.780 | n/a |
+| simplest (edf) | PCR, `final_temp`, ma=336, centred | 0.493 | 0.807 | **3.0** |
+| most robust | GLM, `final_temp`, ma=336, centred | 0.531 | 0.859 | 11.0 |
 
-Note the winning feature set is **`final_temp`: the ten depth-string water
-temperatures alone**, with no meteorology and no reservoir variables. That is
-markedly more parsimonious than the manuscript's 23-variable "expert selection",
-and it beats it (0.725 vs 0.765 degC RMSE).
+The most accurate member has no defined effective DoF -- SVR has no hat matrix
+to take a trace of -- so the simplicity trade is quoted against the most
+accurate member that does, PCR `final_temp_res_met` ma=336 right (edf 18.0,
+select 0.395). **15.0 fewer effective parameters costs +0.097 degC RMSE on
+select and +0.028 on the holdout.** Simplicity is nearly free, and the holdout
+says so more strongly than select does.
+
+**A result from the earlier run does not survive the correction.** It read: the
+winning feature set is `final_temp`, the ten depth-string temperatures alone,
+beating the manuscript's 23-variable expert selection 0.725 to 0.765 degC. Best
+per feature set, now:
+
+| feature set | select RMSE | holdout RMSE |
+|---|---|---|
+| `final_temp_met` | **0.387** | **0.780** |
+| `manual_selection` | 0.397 | 0.8065 |
+| `final_temp` | 0.493 | 0.8067 |
+
+On select the expert selection beats `final_temp` by 0.096 degC, and on the
+holdout the two are a dead heat to three decimals. The parsimony claim was an
+artefact of ranking 256 candidates on the block that then scored them: the
+depth temperatures are necessary -- section 11.1 -- but on their own they are
+not the best available set. What remains true, and is the more defensible
+version, is that **adding reservoir variables buys nothing**: the two leading
+sets are temperature plus meteorology and the expert 23.
 
 ### 11.3 GP shrinkage, quantified
 
@@ -651,26 +740,35 @@ The parsimony claim, on identical features:
 
 `manual_selection`, 23 features, ma=168, centred:
 
-| family | edf | test RMSE |
-|---|---|---|
-| PCR (ncomp=11) | 12.0 | 0.798 |
-| **GPR-linear (var=10)** | **16.9** | **0.772** |
-| SVR-linear (C=0.01) | n/a | 0.781 |
-| GLM (OLS) | 24.0 | 0.821 |
+| family | edf | select RMSE | holdout RMSE |
+|---|---|---|---|
+| PCR (ncomp=11) | 12.0 | **0.427** | 0.799 |
+| **GPR-linear (var=10)** | **16.9** | 0.430 | **0.775** |
+| SVR-linear (C=0.01) | n/a | 0.429 | 0.783 |
+| GLM (OLS) | 24.0 | 0.453 | 0.823 |
 
 `final_temp`, 10 features, ma=72, centred:
 
-| family | edf | test RMSE |
-|---|---|---|
-| PCR (ncomp=2) | 3.0 | 0.793 |
-| **GPR-linear (var=10)** | **4.5** | **0.725** |
-| SVR-linear (C=0.01) | n/a | 0.743 |
-| GLM (OLS) | 11.0 | 0.847 |
+| family | edf | select RMSE | holdout RMSE |
+|---|---|---|---|
+| PCR (ncomp=2) | **3.0** | **0.503** | 0.795 |
+| **GPR-linear (var=10)** | 4.5 | 0.527 | **0.726** |
+| SVR-linear (C=0.01) | n/a | 0.515 | 0.741 |
+| GLM (OLS) | 11.0 | 0.534 | 0.850 |
 
 **GPR-linear is simultaneously simpler and more accurate than OLS on the same
-features** -- 4.5 effective parameters out of 11, and 0.12 degC better. This is
-the manuscript's argument with a number attached, and it is exactly the
-behaviour the Bayesian formulation is supposed to produce.
+features** -- 4.5 effective parameters out of 11, better on select and 0.12 degC
+better on the holdout. This is the manuscript's argument with a number attached,
+and it is exactly the behaviour the Bayesian formulation is supposed to produce.
+
+**But GPR is no longer the sweet spot once the ranking is honest.** On both
+feature sets PCR is simpler AND better on select -- 3.0 edf at 0.503 against
+4.5 at 0.527 on `final_temp`, 12.0 at 0.427 against 16.9 at 0.430 on
+`manual_selection` -- so it dominates GPR on the two axes the selection
+actually reads. GPR wins only on the holdout, which decides nothing. That
+inversion was invisible while the ranking column WAS the holdout column, and
+it is the clearest single illustration of what C6 cost: a Pareto argument
+settled on the data it was supposed to be validated against.
 
 Note the selected noise variance is **var = 10**, not kernlab's default of 1. On
 an honest holdout, more shrinkage than the original used is better.
@@ -679,41 +777,51 @@ an honest holdout, more shrinkage than the original used is better.
 
 Right-aligned (deployable) minus centred (look-ahead) MA, best per feature set:
 
+On SELECT, because "best achievable per alignment" is a minimum over
+candidates, and taking it on the holdout is an argmax on the block that is
+meant to decide nothing.
+
 | feature set | centred | right | penalty degC |
 |---|---|---|---|
-| final_res_met | 2.3594 | 1.5666 | **-0.7927** |
-| final_met | 2.1325 | 1.4226 | **-0.7099** |
-| final_res | 4.2157 | 3.9512 | -0.2644 |
-| final_temp_met | 0.7509 | 0.7350 | -0.0159 |
-| manual_selection | 0.7650 | 0.7653 | +0.0002 |
-| final_temp | 0.7251 | 0.7255 | +0.0004 |
-| final_temp_res | 0.7633 | 0.7646 | +0.0013 |
-| final_temp_res_met | 0.7474 | 0.7639 | +0.0164 |
+| final_res_met | 2.0972 | 1.0762 | **-1.0211** |
+| final_met | 2.1429 | 1.1324 | **-1.0104** |
+| final_res | 4.3296 | 3.9694 | -0.3602 |
+| final_temp_res_met | 0.4408 | 0.3955 | -0.0453 |
+| manual_selection | 0.4249 | 0.3970 | -0.0279 |
+| final_temp_met | 0.4098 | 0.3873 | -0.0225 |
+| final_temp | 0.4927 | 0.5066 | +0.0140 |
+| final_temp_res | 0.5054 | 0.5349 | +0.0295 |
 
-Median penalty **-0.0078 degC**.
+Median penalty **-0.0366 degC** on select; the same statistic on the holdout is
+-0.0038 degC. The earlier run reported -0.0078 degC, so the conclusion is
+unchanged in direction -- it was never positive -- and is simply larger where it
+is now measured.
 
-**The centred moving average buys nothing.** On the feature sets that matter the
-difference is under 0.002 degC, and on the meteorology-bearing sets the causal
-transform is *better* by 0.7-0.8 degC -- plausibly because a centred window
-smears frontal passages across the transition. The train/serve skew documented in
-section 3.1 was therefore pure downside: the operational model can use causal
-features at no accuracy cost, and the manuscript can drop the look-ahead
-entirely.
+**The centred moving average buys nothing.** On the temperature-bearing sets the
+difference is a few hundredths of a degree and the sign goes both ways; on the
+meteorology-only sets the causal transform is *better* by about 1 degC --
+plausibly because a centred window smears frontal passages across the
+transition. The train/serve skew documented in section 3.1 was therefore pure
+downside: the operational model can use causal features at no accuracy cost, and
+the manuscript can drop the look-ahead entirely.
 
 ### 11.5 Sparsity: which models survive a short record
 
-Median test MSE by training-window length:
+Median SELECT MSE by training-window length. It was the test block until
+December 2026, which made `robustness` -- the ratio drawn from this curve, and a
+weight in every standard goal -- one more way for the holdout to rank the
+models.
 
 | family | 3 mo | 6 mo | 12 mo | 24 mo | all |
 |---|---|---|---|---|---|
-| SVR-linear | **1.087** | 0.836 | 0.876 | 0.608 | 0.608 |
-| GPR-linear | **1.279** | 0.784 | 0.825 | 0.607 | 0.607 |
-| PCR | 1.864 | 0.857 | 0.875 | 0.663 | 0.663 |
-| GLM | 2.190 | 0.776 | 0.841 | 0.737 | 0.737 |
+| SVR-linear | **0.608** | 0.412 | 0.410 | 0.271 | 0.271 |
+| GPR-linear | **0.676** | 0.375 | 0.396 | 0.282 | 0.282 |
+| PCR | 1.099 | 0.527 | 0.389 | 0.259 | 0.259 |
+| GLM | 2.400 | 0.383 | 0.405 | 0.296 | 0.296 |
 
 At 24 months every family converges. At **3 months the regularised models
-(SVR, GPR) hold up roughly twice as well as unregularised OLS** -- 1.09 and 1.28
-against 2.19.
+(SVR, GPR) hold up roughly four times as well as unregularised OLS** -- 0.61 and
+0.68 against 2.40. The gap is wider than the earlier run showed, not narrower.
 
 This is the concrete answer to the data-limited framing: with years of record the
 choice among families is immaterial, but at a newly instrumented site the
@@ -785,21 +893,35 @@ than any alternative, for no accuracy gain.
 | SVR-GA / glm-GA | `model$iters = True`, `model$control$repeats = True` | Same coercion; these are counts, not flags. |
 | pcr | `model$finalModel$ncomp = '?'` | Left unresolved. Recovered: ncomp is selected per feature set and reported per candidate. |
 
-### 12.4 The selected model needs no feature engineering at all
+### 12.4 Specification burden earns its place on the axis
 
-With specification burden added as a selection axis, the ranking is unchanged --
-`GPR-linear | final_temp | ma72` wins on **both** complexity measures.
+This section used to report that adding specification burden left the ranking
+unchanged. Once the ranking moved off the test block (section 8.1) that stopped
+being true, and the axis turned out to be doing real work.
 
-The detail worth putting in the manuscript: that model's
-`feature_dependent` count is **0**. `final_temp` contains only the ten
-depth-string temperatures, so it carries no moving-average columns and the
-winning model required **no pre-fit transform decisions whatsoever**. It
-sidesteps Algorithm 1 entirely.
+| goal | winner | spec_total | feature_dependent | edf |
+|---|---|---|---|---|
+| unconstrained best by select loss | `SVR-linear \| final_temp_met \| ma72 \| right` | **29,518** | 3 | n/a |
+| `interpretable` (weights spec_total) | `GPR-linear \| final_temp \| ma336 \| centre` | **15** | **0** | 4.5 |
+| `data_limited` | the same GPR | 15 | 0 | 4.5 |
+| `assimilation` | `GPR-linear \| final_temp_met \| ma24 \| right` | 27 | 3 | 13.3 |
+
+Three orders of magnitude between the most accurate candidate and the one the
+interpretability goal selects, for 0.13 degC RMSE on select. An SVR stores its
+support vectors, so its specification burden scales with the training set and
+edf cannot see it at all -- which is the argument for the axis, now with a
+number that moves rather than one that does not.
+
+The detail worth putting in the manuscript survives intact: the interpretable
+winner's `feature_dependent` count is **0**. `final_temp` contains only the ten
+depth-string temperatures, so it carries no moving-average columns and that
+model required **no pre-fit transform decisions whatsoever**. It sidesteps
+Algorithm 1 entirely.
 
 That is a stronger parsimony result than the manuscript currently claims. The
 transform search was worth running -- it is how the meteorology-bearing sets were
-made competitive -- but the model that ultimately wins does not need its output,
-and the search's cost therefore should not be charged to it.
+made competitive -- but the model the interpretability goal selects does not
+need its output, and the search's cost therefore should not be charged to it.
 
 ---
 
@@ -823,13 +945,14 @@ exists, and its **cadence**. Three properties that are routinely conflated.
 Applied to the Rashomon set:
 
     |F|                             = 256
-    |R| at MSE <= 1.5               = 160   (ratio 0.625)
+    |R| at SELECT MSE <= 1.5        = 166   (ratio 0.648)
     |R| that is FORECAST-deployable =   0
 
-**Every one of the 160 near-optimal models is undeployable as a forecast.** All
+**Every one of the 166 near-optimal models is undeployable as a forecast.** All
 of them use the BFN depth-string temperatures, which correlate ~0.99 with the
 target and are forecast by no TVA system. The selected assimilation model --
-`GPR-linear | final_temp | ma72` -- cannot be run forward a single hour.
+`SVR-linear | final_temp_met | ma72 | right` -- cannot be run forward a single
+hour.
 
 Nothing in accuracy, complexity, interpretability or robustness would have
 revealed this. It is only visible once availability is declared, which is the
@@ -855,10 +978,22 @@ Two different causes, and only one is fundamental:
 ### 13.3 Two actionable consequences
 
 **1. Adding PP, US and UD to the extraction unlocks the only near-admissible
-forecast feature sets.** `final_met` reaches RMSE 1.42 and `final_res_met` 1.57
-with causal transforms -- still short of the 1.5 degC^2 criterion (MSE ~2.0 and
-~2.4), but far closer than the only currently-feasible option, `final_res` at
-RMSE 3.95.
+forecast feature sets.** With causal transforms:
+
+| feature set | select RMSE | select MSE | holdout RMSE | holdout MSE |
+|---|---|---|---|---|
+| `final_res_met` | 1.076 | **1.16** | 1.660 | 2.76 |
+| `final_met` | 1.132 | **1.28** | 1.487 | 2.21 |
+| `final_res` (the only feasible one today) | 3.969 | 15.76 | 3.944 | 15.55 |
+
+Both clear the 1.5 degC^2 criterion on select -- which is why the two of them
+contribute the only six non-depth-string members of the Rashomon set in section
+11.1 -- and both miss it on the holdout, at 2.76 and 2.21. The earlier run,
+which ranked on the holdout, reported them as missing by MSE ~2.4 and ~2.0 and
+could not show the select/holdout split at all. The honest reading is that they
+sit **on the threshold**: admissible where they are judged, inadmissible where
+they are reported, and either way an order of magnitude better than the only
+currently-feasible option.
 
 **2. The availability layer should GENERATE feature sets, not merely filter
 them.** Dropping the three unavailable columns from `final_met` leaves
@@ -869,9 +1004,10 @@ model space from the inventory instead of hard-coding it.
 
 ### 13.4 The honest starting point for the forecast half
 
-On observed inputs alone, **the forecast task has no admissible model**. The best
-forecast-feasible candidate misses the acceptance criterion by an order of
-magnitude.
+On observed inputs alone, **the forecast task has no admissible model**. The
+best forecast-feasible candidate -- `SVR-linear | final_res | ma336 | right` --
+misses the acceptance criterion by an order of magnitude, at select MSE 15.76
+against a requirement of 1.5.
 
 That is not a failure of the search; it is the finding. It means the forecast gap
 must be closed by **architecture** -- lead-aware models, bias correction,
@@ -1329,8 +1465,15 @@ unqualified third decimal place.
 ### 19.1 GPR really can run without an input it was trained on
 
 Prompted by the question directly. It is true, and on this data the margin is
-large. Recommended GPR-linear, `final_temp` (10 depth sensors), ma336, right,
-scored on the held-out window -- dropping one input at a time:
+large. GPR-linear, `final_temp` (10 depth sensors), ma336, right, scored on the
+held-out window -- dropping one input at a time:
+
+> The model was picked here as the framework's recommendation at the time. The
+> recommendation has since moved (section 8.1): the `interpretable` and
+> `data_limited` goals now select the same family, feature set and window with
+> a **centred** alignment, and the `assimilation` goal selects
+> `GPR-linear | final_temp_met | ma24 | right`. The demonstration below is
+> about marginalisation, not about which candidate wins, so it was not re-run.
 
     intact                          RMSE 0.7374
 

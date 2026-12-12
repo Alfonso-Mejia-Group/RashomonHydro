@@ -166,11 +166,20 @@ def rashomon_curve(
         row = {"epsilon": eps, "threshold": rs.threshold,
                "n_members": rs.size, "ratio": rs.ratio}
         if complexity_col in rs.members.columns and rs.size:
-            simplest = rs.members[complexity_col].min()
-            row["simplest_admitted"] = simplest
-            pick = rs.members.loc[rs.members[complexity_col].idxmin()]
-            row["simplest_model"] = pick.get("model_id", "")
-            row["simplest_loss"] = pick[loss_col]
+            # SVR has no hat matrix, so its effective DoF is NaN. At a small
+            # tolerance the admitted set can be nothing BUT such models, and
+            # `idxmin` on an all-NA column returns NaN, which then raises
+            # KeyError on `.loc`. There is simply no simplest model to name
+            # there; the row still carries the ratio, which is what the curve
+            # is for. Reached the moment the sweep began ranking on select and
+            # an SVR became the single best candidate at epsilon 0.
+            finite = rs.members[complexity_col][
+                np.isfinite(rs.members[complexity_col])]
+            if len(finite):
+                row["simplest_admitted"] = float(finite.min())
+                pick = rs.members.loc[finite.idxmin()]
+                row["simplest_model"] = pick.get("model_id", "")
+                row["simplest_loss"] = pick[loss_col]
         rows.append(row)
     return pd.DataFrame(rows)
 

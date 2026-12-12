@@ -11,6 +11,20 @@ Design decisions that differ from the original study, and why:
   reported that same test set.  Here selection uses a separate window and the
   test period is never touched until the final score.
 
+  That claim used to be only half true in this file.  The hyperparameter was
+  picked on SELECT, but `loss` -- the column the Rashomon set, the Pareto
+  front, the sparsity curve and `apply_goals` all read -- held the TEST MSE,
+  so the window, the feature set and the final ranking were still decided on
+  the block being reported.  Every one of those now reads the select loss; the
+  test block is scored once, into `holdout_mse`, and read after the choice.
+
+* **An embargo at every boundary.**  A centred ma=336 window at time t spans
+  t +/- 168 h, so without a gap the last week of the training block is built
+  partly from selection readings and the last week of the selection block from
+  test ones.  The width is the one `rashomon.transforms` measured with a step
+  function, plus the interpolation gap limit, because `na_approx` fills
+  bidirectionally.
+
 * **A full annual cycle in every block.**  The extended record (2021-08 to
   2025-01) makes this possible.  The original target spanned ten months, so its
   test block was a seasonal extrapolation.
@@ -37,6 +51,7 @@ from guntersville import data as gdata
 from guntersville import features as feat
 from rashomon import metrics as gm
 from rashomon import sets as rash
+from rashomon import transforms as tfm
 from rashomon.models import (
     GaussianGLM,
     GaussprLinear,
@@ -90,6 +105,47 @@ def fit_score(est, Xtr, ytr, Xev, yev):
     return est, gm.mse(est.predict(Xev), yev)
 
 
+def report_selection_bias(results) -> None:
+    """What ranking on select cost, and what it hid. Read after the choice.
+
+    The winner's select-to-test rise is TWO things, and calling the whole of it
+    selection bias overstates it several-fold -- the same mistake
+    11_export_dashboard_data.py documents on the forecast bench, where a 0.198
+    drop was 0.166 window and 0.032 selection. The test block is a different,
+    usually harder stretch of record for EVERY candidate; the median rise
+    across the field measures that, and only the remainder is the winner's
+    curse.
+
+    The COST OF HONEST SELECTION is a separate quantity: how much better the
+    best candidate on test turns out to be. That is the price of not having
+    peeked, and it is what ranking on test bought at the cost of being
+    unreportable.
+    """
+    d = results[np.isfinite(results.select_rmse) & np.isfinite(results.test_rmse)]
+    if d.empty:
+        print("  selection bias: no candidate scored on both blocks")
+        return
+    win = d.loc[d.loss.idxmin()]
+    floor = d.loc[d.test_rmse.idxmin()]
+    rise = float(win.test_rmse - win.select_rmse)
+    window = float(np.median(d.test_rmse - d.select_rmse))
+    print("\n" + "=" * 100)
+    print(f"WHAT THE SPLIT COST  ({len(d)} candidates, RMSE degC)")
+    print("=" * 100)
+    print(f"  winner (chosen on select) : {win.model_id}")
+    print(f"    select {win.select_rmse:.4f}  ->  test {win.test_rmse:.4f}"
+          f"    total rise {rise:+.4f}")
+    print(f"      window difficulty (median rise over the field) {window:+.4f}")
+    print(f"      selection (the winner's curse)                 {rise - window:+.4f}")
+    if floor.model_id == win.model_id:
+        print("  select chose the candidate that is also best on test.")
+    else:
+        print(f"  best available on test    : {floor.model_id}  "
+              f"{floor.test_rmse:.4f}")
+        print(f"    cost of honest selection {win.test_rmse - floor.test_rmse:+.4f}"
+              f"  (positive: the price of not having peeked)")
+
+
 def main() -> None:
     t0 = time.time()
     ext = gdata.preprocess_extended()          # UTC, SI
@@ -99,11 +155,18 @@ def main() -> None:
     rows = []
     for ma, align in product(MA_WINDOWS, ALIGNMENTS):
         frame = feat.add_ma_columns(ext, ma, align=align).dropna().reset_index(drop=True)
-        tr = frame[frame.date < SELECT_START]
-        se = frame[(frame.date >= SELECT_START) & (frame.date < TEST_START)]
+        # Trailing edges only: a row near the start of a partition looks back
+        # into the previous one, which is data a deployed model would hold.
+        gap = pd.Timedelta(hours=tfm.embargo_hours([ma], [align],
+                                                   cfg.INTERP_MAXGAP))
+        tr = frame[frame.date < SELECT_START - gap]
+        se = frame[(frame.date >= SELECT_START) & (frame.date < TEST_START - gap)]
         te = frame[(frame.date >= TEST_START) & (frame.date < TARGET_DRIFT_START)]
-        if min(len(tr), len(se), len(te)) < 500:
+        # Gate on what builds a candidate, not on what reports it.
+        if min(len(tr), len(se)) < 500:
             continue
+        if len(te) < 500:
+            print(f"    NOTE ma={ma} {align}: only {len(te)} test rows", flush=True)
 
         for fs in FEATURE_SETS:
             cols = feat.feature_set_columns(frame, fs)
@@ -126,7 +189,9 @@ def main() -> None:
                 card = cx.describe(model, Xtr,
                                    n_inputs_required=cx.distinct_sensors(cols))
 
-                # Robustness: shrink the training window, re-score on TEST.
+                # Robustness: shrink the training window, re-score on SELECT.
+                # It is a ranking weight in STANDARD_GOALS, so scoring it on
+                # the test block would let the test block rank the models.
                 curve = {}
                 for months in SPARSITY_MONTHS:
                     if months is None:
@@ -139,7 +204,7 @@ def main() -> None:
                         continue
                     clone = type(model)(**model.get_params())
                     clone.fit(sub[cols], sub[cfg.TARGET])
-                    curve[months] = gm.mse(clone.predict(Xte), yte)
+                    curve[months] = gm.mse(clone.predict(Xse), yse)
 
                 full_mse = curve.get(None, np.nan)
                 short_mse = curve.get(3, np.nan)
@@ -151,7 +216,11 @@ def main() -> None:
                     "model_id": f"{family}|{fs}|ma{ma}|{align}",
                     "family": family, "feature_set": fs, "ma": ma, "align": align,
                     "hyperparam": f"{pname}={pval}",
-                    "select_mse": select_mse, "loss": test_mse,
+                    # `loss` is what rashomon_set, pareto_front and
+                    # apply_goals read. It is the select loss.
+                    "select_mse": select_mse, "loss": select_mse,
+                    "select_rmse": float(np.sqrt(select_mse)),
+                    "holdout_mse": test_mse,
                     "test_rmse": float(np.sqrt(test_mse)),
                     "robustness": robustness,
                     **{f"mse_{k if k else 'all'}mo": v for k, v in curve.items()},
@@ -170,24 +239,30 @@ def main() -> None:
     # ---------------------------------------------------------------- #
     best = results.loc[results.loss.idxmin()]
     print("\n" + "=" * 100)
-    print("BEST BY TEST MSE")
+    print("BEST BY SELECT MSE  (the only thing ranked on; test is read after)")
     print("=" * 100)
-    print(f"  {best.model_id}   test MSE {best.loss:.4f}  "
-          f"RMSE {best.test_rmse:.4f} degC  edf {best.effective_dof:.1f}")
+    edf = (f"{best.effective_dof:.1f}" if np.isfinite(best.effective_dof)
+           else "n/a (no hat matrix)")
+    print(f"  {best.model_id}   select MSE {best.loss:.4f}  "
+          f"(RMSE {best.select_rmse:.4f} degC)  edf {edf}")
+    print(f"    on the never-ranked test block: MSE {best.holdout_mse:.4f}  "
+          f"RMSE {best.test_rmse:.4f} degC")
+    report_selection_bias(results)
 
     # Anchor the tolerance to the study's own acceptance criterion rather than
     # to an arbitrary statistical margin.
     rs = rash.rashomon_set(results, epsilon=None, loss_col="loss",
                            absolute_threshold=cfg.MSE_ACCEPTANCE)
     print("\n" + "=" * 100)
-    print(f"RASHOMON SET at the domain threshold (MSE <= {cfg.MSE_ACCEPTANCE} degC^2)")
+    print(f"RASHOMON SET at the domain threshold "
+          f"(SELECT MSE <= {cfg.MSE_ACCEPTANCE} degC^2)")
     print("=" * 100)
     print(f"  {rs}")
     print(f"  Rashomon ratio = {rs.ratio:.3f}  "
           f"({rs.size} of {len(rs.all_models)} models meet the requirement)")
 
     if not rs.size:
-        print("  NO candidate meets the absolute threshold; "
+        print("  NO candidate meets the absolute threshold on select; "
               "falling back to a relative tolerance of 10% above the best.")
         rs = rash.rashomon_set(results, epsilon=0.10, loss_col="loss", relative=True)
         print(f"  {rs}")
@@ -195,11 +270,14 @@ def main() -> None:
     if rs.size:
         simplest = rs.members.loc[rs.members.effective_dof.idxmin()]
         fewest = rs.members.loc[rs.members.n_inputs_required.idxmin()]
-        print(f"\n  simplest admitted (by edf): {simplest.model_id}")
-        print(f"    edf {simplest.effective_dof:.1f}  RMSE {simplest.test_rmse:.3f} degC")
+        print(f"\n  (admission is decided on select; the RMSE reported for "
+              f"each member below is its test score)")
+        print(f"  simplest admitted (by edf): {simplest.model_id}")
+        print(f"    edf {simplest.effective_dof:.1f}  test RMSE "
+              f"{simplest.test_rmse:.3f} degC")
         print(f"  fewest inputs admitted    : {fewest.model_id}")
         print(f"    {int(fewest.n_inputs_required)} sensors  "
-              f"RMSE {fewest.test_rmse:.3f} degC")
+              f"test RMSE {fewest.test_rmse:.3f} degC")
 
     curve = rash.rashomon_curve(results, loss_col="loss")
     curve.to_csv(cfg.OUTPUT_DIR / "rashomon_curve.csv", index=False)
@@ -209,8 +287,9 @@ def main() -> None:
     print("\n" + "=" * 100)
     print("PARETO FRONT (accuracy vs effective degrees of freedom)")
     print("=" * 100)
-    print(front[["model_id", "loss", "test_rmse", "effective_dof",
-                 "n_features", "n_inputs_required", "robustness"]]
+    print(front[["model_id", "loss", "select_rmse", "test_rmse",
+                 "effective_dof", "n_features", "n_inputs_required",
+                 "robustness"]]
           .to_string(index=False, float_format=lambda v: f"{v:.3f}"))
 
     # ---------------------------------------------------------------- #
@@ -227,9 +306,9 @@ def main() -> None:
         if ranked.empty:
             print("  no candidate satisfies the constraints")
             continue
-        print(ranked.head(3)[["model_id", "test_rmse", "effective_dof",
-                              "n_inputs_required", "interpretability",
-                              "robustness", "goal_score"]]
+        print(ranked.head(3)[["model_id", "select_rmse", "test_rmse",
+                              "effective_dof", "n_inputs_required",
+                              "interpretability", "robustness", "goal_score"]]
               .to_string(index=False, float_format=lambda v: f"{v:.3f}"))
 
     print(f"\nwrote outputs to {cfg.OUTPUT_DIR}")
