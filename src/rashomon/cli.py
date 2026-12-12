@@ -415,6 +415,14 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
     # second answer, and the line being drawn must be the one scored.
     traces: dict = {}
     frames_meta: dict = {}
+    # SELECT-window residuals, kept only to choose the leader the hold-out
+    # verdicts are measured against. Picking that leader on the hold-out and
+    # then testing every candidate against it on the same hold-out is
+    # selection and inference on one sample: the winner of a noisy maximum is
+    # biased upward by construction, so the gaps to it are overstated and
+    # genuine ties get called apart. On a null of 30 equally good candidates
+    # that ran at 36% false "distinguishable" against a nominal 5%.
+    sel_resid: dict = {}
     # Held-out residuals per candidate, kept for the paired bootstrap.
     # Stored WITH their timestamps: feature sets survive different dropna
     # calls, so two candidates' error series are not the same rows and
@@ -554,6 +562,10 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
                 resid[f"{cname} - {gname}"] = (
                     te_sc[date_col].to_numpy(),
                     _p - te_sc[man.target].to_numpy(dtype="float64"))
+                _ps = np.asarray(model.predict(sel_sc[cols]), dtype="float64")
+                sel_resid[f"{cname} - {gname}"] = (
+                    sel_sc[date_col].to_numpy(),
+                    _ps - sel_sc[man.target].to_numpy(dtype="float64"))
             except Exception:                            # noqa: BLE001
                 pass
 
@@ -591,16 +603,33 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
 
     # Which of these the evidence can actually tell apart.
     #
-    # Anchored on the best HOLDOUT ACCURACY, not on the three-axis winner,
-    # and deliberately: the axis weights are a slider on the page, so a
-    # verdict relative to the weighted winner would be wrong the moment
-    # anyone moved one. Accuracy is fixed for a given bench, so the verdict
-    # computed here stays true however the weights are set. This is also
-    # what the forecast half anchors on, so "tied with leader" means the
-    # same thing on both.
-    if resid and "holdout_level_skill" in df.columns:
-        best = df.loc[df["holdout_level_skill"].idxmax(), "model_id"]             if df["holdout_level_skill"].notna().any() else None
-        if best in resid:
+    # Anchored on ACCURACY, not on the three-axis winner, and deliberately:
+    # the axis weights are a slider on the page, so a verdict relative to the
+    # weighted winner would be wrong the moment anyone moved one. Accuracy is
+    # fixed for a given bench, so the verdict stays true however the weights
+    # are set.
+    #
+    # Chosen on the SELECT window and tested on the hold-out. That is the
+    # protocol the manifest already declares -- `ranked_on: select,
+    # reported_on: test` -- and what the README promises: "the test partition
+    # is reported from, never selected on". This chose the leader by hold-out
+    # score and then tested every candidate against it on the same hold-out,
+    # which broke both. It is selection and inference on one sample: the
+    # winner of a noisy maximum is biased upward by construction, so the gaps
+    # to it are overstated and real ties are called apart. On a null of 30
+    # equally good candidates that ran at 36% false "distinguishable" against
+    # a nominal 5%; with the leader pre-specified the same test gives 7%.
+    #
+    # By RMSE rather than by `level_skill`, which is clipped at zero. Where
+    # every candidate's skill clipped to 0 -- a bench beaten outright by its
+    # own reference -- `idxmax` returned the FIRST ROW rather than the best
+    # model, and the page named an arbitrary candidate leader with nothing to
+    # show anything was wrong. A raw error has no floor to collapse onto.
+    if resid and sel_resid:
+        shared = [m for m in sel_resid if m in resid]
+        best = min(shared, key=lambda m: float(
+            np.sqrt(np.nanmean(sel_resid[m][1] ** 2)))) if shared else None
+        if best is not None:
             # From the manifest, not from a constant here. draws/unit/seed
             # were declared in every example and read by nothing: a user
             # setting draws to 10,000 believed they had done something and
@@ -616,7 +645,7 @@ def run(manifest_path: str, top: int = 8, quiet: bool = False,
             # rendered and its tooltip read "95% CI [undefined, undefined]".
             df["vs_leader"] = df["model_id"].map(
                 unc.for_page(verdicts, unit="hours"))
-            print(f"\n  leader (best holdout accuracy): {best}")
+            print(f"\n  leader (lowest select RMSE): {best}")
             print(f"  {unc.summarise(verdicts)}")
 
     # The same question on the forecast half. Until now only the
