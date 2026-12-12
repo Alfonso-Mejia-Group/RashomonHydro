@@ -287,3 +287,97 @@ def test_the_floor_narrows_the_pool_the_others_are_scaled_against():
     # that is.
     assert (with_floor.loc["slight", "dependency_surface_score"]
             != without.loc["slight", "dependency_surface_score"])
+
+# --------------------------------------------------------------------------
+# bench.json has four writers, and script 15 is not the last of them.
+#
+# It replaced `uses.forecast` and `forecast_windows` wholesale, so every run
+# deleted script 16's work: the per-candidate `vs_leader` verdicts, `leader`,
+# and `distinguishability_top_n`. On 2026-12-11 that emptied the forecast
+# half's distinguishability verdicts in a payload that was one command away
+# from being committed -- a page that would have rendered perfectly while
+# claiming nothing about which candidates are distinguishable.
+#
+# The repair is not "preserve everything", which is what script 11 needed.
+# Those verdicts are claims about differences between error series, and a run
+# of script 15 recomputes the errors. Keeping them would be worse than losing
+# them: absence shows, staleness does not. So they are dropped on purpose and
+# ANNOUNCED. These tests pin all three behaviours, because the one that
+# actually bit was the silence.
+# --------------------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def bench15():
+    """scripts/15_export_forecast_bench.py, loaded as a module."""
+    import importlib.util
+    from conftest import ROOT
+    path = ROOT / "scripts" / "15_export_forecast_bench.py"
+    spec = importlib.util.spec_from_file_location("bench15", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _prior():
+    """A payload as script 16 and 19 leave it, plus a key nobody here owns."""
+    return {
+        "uses": {
+            "forecast": {
+                "candidates": [{"model_id": "old", "vs_leader": {"x": 1}}],
+                "problems": {},
+                "leader_id": "old",
+            },
+            "simulation": {"candidates": [{"model_id": "sim"}]},
+        },
+        "forecast_windows": {
+            "interim": True,
+            "skipped_pairs": ["stale/pair"],
+            "leader": "DampedPersistence",
+            "distinguishability_top_n": 20,
+            "a_key_from_some_later_script": 7,
+        },
+        "forecast_provenance": {"git_commit": "old"},
+        "generated": "yesterday",
+    }
+
+
+def test_a_rerun_keeps_what_a_later_script_hung_beside_it(bench15):
+    """Unowned keys survive, in both places a later writer can reach."""
+    out, _ = bench15._merge_forecast(
+        _prior(), [{"model_id": "new"}], {"interim": False}, {"git": "new"})
+    assert out["forecast_windows"]["a_key_from_some_later_script"] == 7
+    assert out["uses"]["forecast"]["leader_id"] == "old"
+    assert out["uses"]["simulation"]["candidates"] == [{"model_id": "sim"}]
+    assert out["generated"] == "yesterday"
+
+
+def test_a_rerun_drops_the_verdicts_it_has_invalidated_and_names_them(bench15):
+    """The errors moved, so the verdicts about them cannot be carried."""
+    out, stale = bench15._merge_forecast(
+        _prior(), [{"model_id": "new"}], {"interim": False}, {"git": "new"})
+    w = out["forecast_windows"]
+    assert "leader" not in w and "distinguishability_top_n" not in w
+    assert not any(c.get("vs_leader")
+                   for c in out["uses"]["forecast"]["candidates"])
+    # Dropping them silently is the bug; naming them is the fix.
+    assert set(stale) == {"leader", "distinguishability_top_n", "vs_leader"}
+
+
+def test_a_rerun_replaces_the_keys_it_owns(bench15):
+    """Carrying an owned key forward would be its own silent staleness."""
+    out, _ = bench15._merge_forecast(
+        _prior(), [{"model_id": "new"}],
+        {"interim": False, "skipped_pairs": ["fresh/pair"]}, {"git": "new"})
+    w = out["forecast_windows"]
+    assert w["interim"] is False
+    assert w["skipped_pairs"] == ["fresh/pair"]
+    assert out["uses"]["forecast"]["candidates"] == [{"model_id": "new"}]
+    assert out["forecast_provenance"] == {"git": "new"}
+
+
+def test_nothing_is_announced_when_there_was_nothing_to_invalidate(bench15):
+    """A first run must not warn about verdicts that never existed."""
+    out, stale = bench15._merge_forecast(
+        {}, [{"model_id": "new"}], {"interim": False}, {"git": "new"})
+    assert stale == []
+    assert out["uses"]["forecast"]["candidates"] == [{"model_id": "new"}]

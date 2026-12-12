@@ -475,6 +475,70 @@ def _read_pool(path, pairs):
     return keep, drop
 
 
+#: `forecast_windows` keys this script owns outright and replaces each run.
+_OWNED_WINDOWS = frozenset({
+    "interim", "reason", "select_start", "test_start", "train_window_hours",
+    "horizon_hours", "skipped_pairs", "pool",
+})
+
+#: Keys script 16 derives FROM the candidate errors this script writes. A run
+#: here does not merely overwrite them, it INVALIDATES them. Named rather than
+#: inferred from shape, because inferring ownership from shape is how the
+#: clobbering in script 11 started.
+_INVALIDATED = frozenset({"leader", "distinguishability_top_n"})
+
+
+def _merge_forecast(bench, candidates, windows, provenance):
+    """Fold this run's forecast half into `bench` without flattening the rest.
+
+    bench.json has four writers and this is not the last of them. Replacing
+    `uses.forecast` and `forecast_windows` wholesale -- which is what this did
+    until 2026-12-12 -- deleted script 16's work on every run: the per-candidate
+    `vs_leader` verdicts, `leader`, and `distinguishability_top_n`. Script 11
+    learned this the expensive way and was repaired to merge; script 19 was
+    written as a separate merging script for the same reason. This one was
+    missed, and on 2026-12-11 it silently emptied the forecast half's
+    distinguishability verdicts in a payload that was about to be committed.
+
+    Merging alone is NOT the fix, and that is what differs from script 11.
+    Those verdicts are claims about differences between error series, and this
+    script has just recomputed the errors. Carrying them forward would leave
+    stale verdicts wearing fresh numbers -- worse than losing them, because
+    absence is visible and staleness is not.
+
+    So three rules, not one. Keys this script owns are replaced. Keys it does
+    not own are carried forward untouched. Keys its own rewrite invalidates are
+    dropped deliberately and reported to the caller, which announces them. The
+    announcement is the part that was missing: the deletion was never the whole
+    bug, the silence was.
+
+    Returns ``(bench, stale)`` -- the merged payload, and the names of the
+    downstream fields this run has just invalidated.
+    """
+    prior_w = dict(bench.get("forecast_windows") or {})
+    prior_f = dict(bench.get("uses", {}).get("forecast") or {})
+
+    stale = sorted(set(prior_w) & _INVALIDATED)
+    if any(c.get("vs_leader") for c in prior_f.get("candidates", []) or []):
+        stale.append("vs_leader")
+
+    merged_w = dict(windows)
+    for key, value in prior_w.items():
+        if key not in _OWNED_WINDOWS and key not in _INVALIDATED:
+            merged_w.setdefault(key, value)
+
+    # Same shape for the block itself: `candidates` and `problems` are ours,
+    # anything a later script hangs beside them is not.
+    merged_f = {k: v for k, v in prior_f.items()
+                if k not in ("candidates", "problems")}
+    merged_f.update({"candidates": candidates, "problems": {}})
+
+    bench.setdefault("uses", {})["forecast"] = merged_f
+    bench["forecast_windows"] = merged_w
+    bench["forecast_provenance"] = provenance
+    return bench, stale
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--origins", type=int, default=120,
@@ -653,10 +717,8 @@ def main() -> int:
 
 
     bench = json.loads(BENCH.read_text(encoding="utf8"))
-    bench["uses"]["forecast"] = {"candidates": candidates, "problems": {}}
     from rashomon import provenance as _pv
-    bench["forecast_provenance"] = _pv.stamp(seed=0)
-    bench["forecast_windows"] = {
+    windows = {
         "interim": False,
         "reason": ("the bench's own partitions, both fully populated. August "
                    "2024 carries only 194 gage observations against ~744 for a "
@@ -672,6 +734,8 @@ def main() -> int:
                      pool_path.read_text(encoding="utf8")).get(
                          "measured", {})},
     }
+    bench, stale = _merge_forecast(bench, candidates, windows,
+                                   _pv.stamp(seed=0))
     BENCH.write_text(json.dumps(bench, indent=1, ensure_ascii=False), encoding="utf8")
 
     SERIES.write_text(json.dumps({
@@ -684,6 +748,16 @@ def main() -> int:
     print(f"\nwrote {len(candidates)} forecast candidates to {BENCH.name}")
     print(f"wrote {SERIES.name} ({SERIES.stat().st_size/1024:.0f} KB) "
           f"in {time.time()-t0:.0f}s")
+    if stale:
+        print(f"\n!! dropped {', '.join(stale)} from the forecast half.")
+        print("   script 16 derives those from the candidate errors this run "
+              "just replaced,")
+        print("   so they no longer describe this payload and are not carried "
+              "forward.")
+        print("   the forecast half has NO distinguishability verdicts until "
+              "you run:")
+        print("     python scripts/16_distinguishability.py")
+        print("     python scripts/19_simulation_distinguishability.py")
     print("   rebuild the page with:  python dashboard/build.py")
     return 0
 
