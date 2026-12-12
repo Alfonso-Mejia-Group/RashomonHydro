@@ -69,7 +69,12 @@ def main() -> None:
             rec = auto_recommend(
                 raw, TARGET, SELECT_START, TEST_START, TEST_END,
                 criteria=criteria, space=space, inventory=inventory,
-                ma_source_cols=cfg.MA_SOURCE_COLS, verbose=True)
+                ma_source_cols=cfg.MA_SOURCE_COLS,
+                # Sizes the embargo at each partition boundary. na_approx
+                # interpolates inputs across gaps up to this width and does
+                # it bidirectionally, so a pre-boundary gap can be filled
+                # from a post-boundary reading.
+                interp_max_gap_hours=cfg.INTERP_MAXGAP, verbose=True)
         except ValueError as exc:
             print(f"  SEARCH FAILED: {exc}")
             continue

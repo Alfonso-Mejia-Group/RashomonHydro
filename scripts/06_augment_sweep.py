@@ -55,6 +55,8 @@ d.to_csv(cfg.OUTPUT_DIR / "rashomon_assimilation.csv", index=False)
 pd.set_option("display.width", 240)
 print("augmented sweep with specification complexity\n")
 print("Median specification burden by family (within the Rashomon set):")
+# `loss` is 03's SELECT loss, so membership here is decided before the holdout
+# is read -- as it must be, or the set is a fact about the block it reports.
 r = d[d.loss <= cfg.MSE_ACCEPTANCE]
 print(r.groupby("family")[["hyperparameters", "feature_dependent",
                            "spec_total_free", "spec_total", "effective_dof"]]

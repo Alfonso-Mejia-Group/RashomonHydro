@@ -173,3 +173,55 @@ def test_expand_with_no_transformations_is_a_passthrough():
     out, expanded = tf.expand(frame, "date", groups, {}, target="target")
     assert expanded == groups
     assert out is frame
+
+
+# --------------------------------------------------------------------------- #
+# Two implementations of the same gap
+#
+# `11_export_dashboard_data.embargo_hours` predates the one in transforms.py and
+# is written per (window, alignment) rather than as a worst case over a declared
+# set. Both are in use: scripts 11 and 13 call the local one, scripts 03, 08, 09,
+# 10 and `autosearch` call the library one, and every candidate in the study is
+# scored on rows one of them chose. They agree today. Nothing but this test
+# would say when they stopped.
+#
+# The duplicate is left in place deliberately. Rewriting it would mean
+# regenerating the committed dashboard payload to prove the rewrite changed
+# nothing, which is a larger and more easily botched operation than pinning the
+# agreement.
+# --------------------------------------------------------------------------- #
+
+@pytest.fixture(scope="module")
+def export11():
+    """scripts/11_export_dashboard_data.py, loaded as a module."""
+    import importlib.util
+    from conftest import ROOT
+    path = ROOT / "scripts" / "11_export_dashboard_data.py"
+    spec = importlib.util.spec_from_file_location("export11", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.mark.parametrize("ma", [24, 72, 168, 336])
+@pytest.mark.parametrize("align", ["right", "center"])
+@pytest.mark.parametrize("gap", [0, 12])
+def test_the_dashboard_export_and_the_library_size_the_same_gap(export11, ma, align, gap):
+    """Every window and alignment the study enumerates, both gap settings.
+
+    `transforms.embargo_hours` takes the worst case over a LIST, so a
+    single-element list is the per-pair question script 11 asks directly.
+    """
+    import rashomon.transforms as tfm
+    from guntersville import config as cfg
+
+    want = tfm.embargo_hours([ma], [align], gap)
+    if gap == cfg.INTERP_MAXGAP:
+        assert export11.embargo_hours(ma, align) == want, (
+            f"ma={ma} {align}: script 11 says "
+            f"{export11.embargo_hours(ma, align)}, the library says {want}")
+    else:
+        # Script 11 hard-codes INTERP_MAXGAP, so only that setting is
+        # comparable. Asserting the library's own arithmetic here keeps the
+        # parametrisation honest rather than silently skipping half of it.
+        assert want == (ma / 2 if align == "center" else 0) + gap

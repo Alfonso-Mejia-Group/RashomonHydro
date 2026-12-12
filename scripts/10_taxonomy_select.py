@@ -10,6 +10,13 @@ The user's inputs, in order:
 Everything else is searched and scored. No hard constraints -- the user sets weights
 only, so the problem cannot be over-specified into infeasibility, and every
 candidate remains visible and comparable across metrics and categories.
+
+Three partitions, as 11_export_dashboard_data.py uses. This script ran on two
+until December 2026 -- fit on everything before TEST_START, then rank all 400-odd
+candidates on the test block -- so the winner was the best of |F| draws from the
+block its scores were then read from. The metric columns `taxonomy.score` ranks
+on now come from SELECT; the same metrics on the test block are carried beside
+them as `holdout_*` and are read after the ranking is settled.
 """
 import sys
 import time
@@ -28,6 +35,7 @@ from guntersville import data as gdata
 from guntersville import features as feat
 from rashomon import scoring as sc
 from rashomon import taxonomy as tx
+from rashomon import transforms as tfm
 from rashomon import taxonomy_plot as txp
 from rashomon.models import (
     GaussianGLM,
@@ -38,9 +46,9 @@ from rashomon.models import (
 
 pd.set_option("display.width", 250)
 
-SELECT_START = pd.Timestamp("2023-07-01", tz="UTC")
-TEST_START = pd.Timestamp("2024-02-01", tz="UTC")
-TEST_END = pd.Timestamp("2024-09-15", tz="UTC")     # target sensor fails here
+SELECT_START = pd.Timestamp("2023-07-01", tz="UTC")   # ranking starts here
+TEST_START = pd.Timestamp("2024-02-01", tz="UTC")     # reporting starts here
+TEST_END = pd.Timestamp("2024-09-15", tz="UTC")       # target sensor fails here
 
 FAMILIES = {
     "GPR-linear": [("var", v, (lambda v=v: GaussprLinear(var=v))) for v in (1.0, 10.0)],
@@ -61,10 +69,22 @@ def enumerate_candidates(raw, target, model_use, inventory, ma_windows=(72, 336)
         frame = feat.add_ma_columns(raw, ma, align=align,
                                     source_cols=cfg.MA_SOURCE_COLS)
         frame = frame.dropna().reset_index(drop=True)
-        tr = frame[frame.date < TEST_START]
+
+        # Embargo the TRAILING edge of each partition: a centred ma=336 window
+        # at time t spans t +/- 168 h, so without a gap the end of the training
+        # block is built partly from selection readings. Leading edges are
+        # left alone -- looking back into the previous partition is what a
+        # deployed model does.
+        gap = pd.Timedelta(hours=tfm.embargo_hours([ma], [align],
+                                                   cfg.INTERP_MAXGAP))
+        tr = frame[frame.date < SELECT_START - gap]
+        se = frame[(frame.date >= SELECT_START) & (frame.date < TEST_START - gap)]
         te = frame[(frame.date >= TEST_START) & (frame.date < TEST_END)]
-        if min(len(tr), len(te)) < 500:
+        # Gate on what builds a candidate, never on what reports it.
+        if min(len(tr), len(se)) < 500:
             continue
+        if len(te) < 500:
+            print(f"    NOTE ma={ma} {align}: only {len(te)} test rows", flush=True)
 
         for fs in list(feat.FEATURE_SET_CATEGORIES) + ["manual_selection"]:
             cols = feat.feature_set_columns(frame, fs)
@@ -79,10 +99,20 @@ def enumerate_candidates(raw, target, model_use, inventory, ma_windows=(72, 336)
                 for pname, pval, factory in grid:
                     model = factory().fit(tr[cols], tr[target])
                     edf = cx.effective_dof(model, tr[cols])
+                    # Scored twice against the same fit. The SELECT scores keep
+                    # the plain metric names, because those are the names
+                    # `taxonomy.score` ranks on; the TEST scores go in under
+                    # holdout_ and nothing upstream of the ranking reads them.
                     m = sc.score_candidate(
+                        model, factory, tr, se, cols, target,
+                        effective_dof=edf,
+                        n_inputs=cx.distinct_sensors(cols))
+                    held = sc.score_candidate(
                         model, factory, tr, te, cols, target,
                         effective_dof=edf,
                         n_inputs=cx.distinct_sensors(cols))
+                    m.update({f"holdout_{k}": v for k, v in held.items()
+                              if k not in ("is_probabilistic", "inputs_available")})
                     m["model_id"] = f"{family}|{fs}|ma{ma}|{align}"
                     m["family"] = family
                     m["feature_set"] = fs
@@ -94,6 +124,38 @@ def enumerate_candidates(raw, target, model_use, inventory, ma_windows=(72, 336)
         print(f"  ma={ma:4d} align={align:6s}  candidates so far: {len(rows)}",
               flush=True)
     return pd.DataFrame(rows)
+
+
+def report_holdout(ranked) -> None:
+    """The winner's level skill on the block that ranked nothing.
+
+    Printed after `tx.explain`, never before, and never fed back into the
+    ranking. The gap is the optimism of choosing the best of several hundred
+    candidates; a two-way split reported it as zero because there was no
+    second block for it to show up in.
+    """
+    if "eligible" not in ranked.columns or "holdout_level_skill" not in ranked.columns:
+        return
+    # `tx.score` sorts by overall_score and NaNs the ineligible, so the first
+    # eligible row is the winner `tx.explain` just named.
+    elig = ranked[ranked["eligible"].astype(bool)]
+    if elig.empty:
+        return
+    w = elig.iloc[0]
+    sel, held = w.get("level_skill"), w.get("holdout_level_skill")
+    if sel is None or held is None or not (np.isfinite(sel) and np.isfinite(held)):
+        return
+    print(f"  holdout check: {w.model_id}  level_skill {sel:.4f} (select) -> "
+          f"{held:.4f} (test), {held - sel:+.4f}")
+    scored = elig[np.isfinite(elig["holdout_level_skill"])]
+    if len(scored) > 1:
+        top = scored.loc[scored["holdout_level_skill"].idxmax()]
+        if top.model_id != w.model_id:
+            # Skill is higher-is-better, so the cost is the winner's shortfall
+            # against the best available -- a positive number.
+            print(f"    best available on test was {top.model_id} at "
+                  f"{top.holdout_level_skill:.4f}; ranking honestly cost "
+                  f"{top.holdout_level_skill - held:+.4f} skill")
 
 
 def main() -> None:
@@ -126,6 +188,7 @@ def main() -> None:
             print(f"[{label}]")
             print("-" * 92)
             print(tx.explain(ranked, prefs, top=3))
+            report_holdout(ranked)
 
             tag = f"{model_use.value}_{label.split(',')[0].replace(' ', '_')}"
             txp.selection_figure(ranked, prefs,

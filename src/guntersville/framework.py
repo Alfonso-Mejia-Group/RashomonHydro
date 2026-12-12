@@ -28,6 +28,13 @@ itself:
 The point of the ordering is that steps 5-7 are where the decision is actually
 made. Step 4 narrows the field; it does not choose. A large Rashomon set means
 the choice is genuinely free, and the criteria decide it.
+
+Steps 5-7 all read the SELECT block. That is not a detail: steps 6 and 7 read
+the same ``loss`` column that step 4 writes, so if it held the test loss then
+Rashomon membership, the robustness curve, the uncertainty report and the final
+ranking would every one of them be a statement about the data the winner is
+then reported on. Until December 2026 it did. The test block now enters exactly
+once, as ``holdout_mse``, and nothing reads it before the choice is made.
 """
 
 from __future__ import annotations
@@ -60,9 +67,13 @@ class Criteria:
     """What matters for this deployment, and how much.
 
     ``accuracy_threshold`` is the operational acceptance level in the loss's
-    units. Supplying it anchors the Rashomon set to a requirement rather than to
-    the best model found, which is what makes the set mean something. Without
-    it, a relative tolerance is used.
+    units, applied to the SELECT loss. Supplying it anchors the Rashomon set to
+    a requirement rather than to the best model found, which is what makes the
+    set mean something. Without it, a relative tolerance is used.
+
+    A threshold applied to the test loss would read differently and mean less:
+    it would say which models happened to clear the bar on the block used to
+    report them, which is a property of that block as much as of the models.
 
     ``weights`` name columns of the results table; direction comes from
     ``rashomon.AXES``. Anything omitted simply does not influence the ranking.
@@ -113,8 +124,13 @@ class Recommendation:
             f"RECOMMENDATION  ({self.criteria.task})",
             "=" * 78,
             f"  model      : {self.selected.model_id}",
-            f"  test loss  : {self.selected.loss:.4f}"
-            f"  (RMSE {np.sqrt(self.selected.loss):.4f})",
+            # Two numbers, never one. The first is what ranked it; the second
+            # is what it does on data nothing in the ranking has seen, and the
+            # gap between them is the optimism of the search.
+            f"  select loss: {self.selected.loss:.4f}"
+            f"  (RMSE {np.sqrt(self.selected.loss):.4f})   <- chosen on this",
+            f"  test RMSE  : {self.selected.get('test_rmse', np.nan):.4f}"
+            f"             <- read once, afterwards",
             f"  complexity : edf {self.selected.effective_dof:.1f}"
             f" | {int(self.selected.n_features)} features"
             f" | {int(self.selected.n_inputs_required)} sensors",
@@ -125,7 +141,7 @@ class Recommendation:
         if len(self.runners_up):
             lines += ["", "CLOSE ALTERNATIVES"]
             for _, r in self.runners_up.iterrows():
-                lines.append(f"  - {r.model_id}: RMSE {np.sqrt(r.loss):.3f}, "
+                lines.append(f"  - {r.model_id}: select RMSE {np.sqrt(r.loss):.3f}, "
                              f"edf {r.effective_dof:.1f}, score {r.goal_score:.3f}")
         return "\n".join(lines)
 
@@ -180,7 +196,20 @@ def evaluate_candidates(
     criteria: Criteria = None,
     date_col: str = "date",
 ) -> pd.DataFrame:
-    """Fit, select, score and characterise every member of the model space."""
+    """Fit on train, characterise on select, and read test exactly once.
+
+    Every column a later stage reads to make a decision -- ``loss``, the
+    sparsity curve and the ``robustness`` ratio drawn from it,
+    ``missing_robustness``, the uncertainty report, the interpretability
+    report -- is measured on ``select_mask``. ``holdout_mse`` and
+    ``test_rmse`` are measured on ``test_mask`` and are read by nothing
+    upstream of the recommendation.
+
+    The split is the caller's. If a centred moving average is in play the
+    caller must embargo each partition's trailing edge, or rows near a
+    boundary carry values from the far side of it; `autosearch.auto_recommend`
+    does this, and `11_export_dashboard_data.embargo_hours` says by how much.
+    """
     criteria = criteria or Criteria()
     tr, se, te = frame[train_mask], frame[select_mask], frame[test_mask]
     rows = []
@@ -207,11 +236,18 @@ def evaluate_candidates(
                     best = (est, s, pname, pval)
             model, select_mse, pname, pval = best
 
-            loss = gm.mse(model.predict(Xte), yte)
+            # `loss` is the column `rashomon.sets` and `apply_goals` read, so
+            # it decides Rashomon membership AND the final ranking. It is the
+            # select loss. Holding the test loss here -- which it did until
+            # December 2026 -- made the Rashomon set a statement about the
+            # very block the winner is then reported on, and the reported
+            # number the best of |F| draws from it.
+            loss = select_mse
+            holdout_mse = gm.mse(model.predict(Xte), yte)
             card = cx.describe(model, Xtr, n_inputs_required=cx.distinct_sensors(cols))
             spec = cx.specification_complexity(model, cols)
 
-            # Sparsity curve.
+            # Sparsity curve, on select: `robustness` is a ranking weight.
             curve = {}
             for months in space.sparsity_months:
                 sub = tr if months is None else tr[
@@ -220,7 +256,7 @@ def evaluate_candidates(
                     curve[months] = np.nan
                     continue
                 clone = type(model)(**model.get_params()).fit(sub[cols], sub[target])
-                curve[months] = gm.mse(clone.predict(Xte), yte)
+                curve[months] = gm.mse(clone.predict(Xse), yse)
             full, short = curve.get(None, np.nan), curve.get(3, np.nan)
             robustness = (full / short if np.isfinite(full) and np.isfinite(short)
                           and short > 0 else np.nan)
@@ -230,16 +266,19 @@ def evaluate_candidates(
                 "family": family, "feature_set": set_name,
                 "hyperparam": f"{pname}={pval}",
                 "select_mse": select_mse, "loss": loss,
-                "test_rmse": float(np.sqrt(loss)),
+                "select_rmse": float(np.sqrt(select_mse)),
+                # The only two columns measured on the test block.
+                "holdout_mse": holdout_mse,
+                "test_rmse": float(np.sqrt(holdout_mse)),
                 "robustness": robustness,
-                "missing_robustness": _missing_input_robustness(model, Xte, yte),
+                "missing_robustness": _missing_input_robustness(model, Xse, yse),
                 **{f"mse_{k if k else 'all'}mo": v for k, v in curve.items()},
                 **card.as_dict(),
                 **{k: v for k, v in spec.as_dict().items() if k != "convention"},
-                **gm.uncertainty_report(model, Xte, yte),
+                **gm.uncertainty_report(model, Xse, yse),
             }
             try:
-                row.update(ip.interpretability_report(model, Xte, Xtr))
+                row.update(ip.interpretability_report(model, Xse, Xtr))
             except TypeError:
                 pass
             rows.append(row)
@@ -296,6 +335,49 @@ def recommend(
                           criteria=criteria, rationale=rationale)
 
 
+def _selection_cost(best, candidates) -> list:
+    """What ranking on select cost, in the units the recommendation is read in.
+
+    The winner's select-to-test rise is two things at once. The test block is
+    a different, usually harder stretch of record for EVERY candidate, and the
+    median rise across the field measures that; only the remainder is the
+    winner's curse. Reporting the whole rise as bias overstates it
+    several-fold -- on the forecast bench next door the split was 0.166 window
+    to 0.032 selection, a factor of six.
+
+    The COST OF HONEST SELECTION is a separate quantity: how much better the
+    best candidate on test turns out to be. That is the price of not having
+    peeked, and it is what ranking on test bought at the cost of being
+    unreportable.
+
+    All of it is read AFTER the choice, so none of it can influence it. It is
+    printed because a reader is entitled to see the size of the effect rather
+    than take the split on faith.
+    """
+    if "test_rmse" not in candidates.columns:
+        return []
+    held = candidates[np.isfinite(candidates["test_rmse"])
+                      & np.isfinite(candidates["select_rmse"])]
+    if held.empty or not np.isfinite(best.get("test_rmse", np.nan)):
+        return []
+    rise = float(best.test_rmse) - float(np.sqrt(best.loss))
+    window = float(np.median(held["test_rmse"] - held["select_rmse"]))
+    floor = held.loc[held["test_rmse"].idxmin()]
+    out = [
+        f"Chosen on select (RMSE {np.sqrt(best.loss):.3f}), it scores "
+        f"{best.test_rmse:.3f} on test: a rise of {rise:+.3f}, of which "
+        f"{window:+.3f} is the window being harder for every candidate and "
+        f"{rise - window:+.3f} is the winner's curse."]
+    if floor.model_id != best.model_id:
+        out.append(
+            f"The best test score available was {floor.test_rmse:.3f} "
+            f"({floor.model_id}); not reading it cost "
+            f"{float(best.test_rmse) - float(floor.test_rmse):+.3f} RMSE.")
+    else:
+        out.append("Select also chose the candidate that is best on test.")
+    return out
+
+
 def _build_rationale(best, ranked, rs, candidates, criteria, anchor) -> list:
     """Say why this model, in terms a reviewer can check."""
     out = [
@@ -321,11 +403,13 @@ def _build_rationale(best, ranked, rs, candidates, criteria, anchor) -> list:
                 else "a comparable-or-simpler fit (the more accurate model has "
                      "no defined effective DoF)")
         out.append(
-            f"Not the most accurate ({most_accurate.model_id}, RMSE "
+            f"Not the most accurate ({most_accurate.model_id}, select RMSE "
             f"{np.sqrt(most_accurate.loss):.3f}); {d_loss:+.3f} RMSE buys "
             f"{gain} and better standing on the stated criteria.")
     else:
         out.append("Also the most accurate candidate in the set.")
+
+    out += _selection_cost(best, candidates)
 
     if np.isfinite(best.get("missing_robustness", np.nan)):
         out.append(
