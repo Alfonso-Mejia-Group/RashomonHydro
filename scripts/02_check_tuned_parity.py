@@ -89,4 +89,7 @@ if len(bad):
 else:
     print(f"\nAll {len(res_df)} checks within tolerance.")
 print(f"\nOverall max abs diff: {res_df.abs_diff.max():.3e}")
+# The script used to reach its last line and then exit 1, because nothing
+# creates OUTPUT_DIR on a checkout that has never run anything (review M3).
+cfg.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 res_df.to_csv(cfg.OUTPUT_DIR / "parity_tuned_models.csv", index=False)

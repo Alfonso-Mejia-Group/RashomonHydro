@@ -38,7 +38,12 @@ from guntersville import config as cfg                    # noqa: E402
 from guntersville import forecast as F                    # noqa: E402
 from guntersville import gfs as ggfs                      # noqa: E402
 
-OUT = ROOT / "outputs" / "forecast_search.csv"
+#: `cfg.OUTPUT_DIR`, like every other script. This was `ROOT / "outputs"` --
+#: a directory inside the repository, which `.gitignore` swallows and nothing
+#: reads. The search result script 15 quotes its training window and cadence
+#: from ("the search on 2026-10-02") lives in `cfg.OUTPUT_DIR`; a re-run wrote
+#: its answer somewhere else and left that file untouched.
+OUT = cfg.OUTPUT_DIR / "forecast_search.csv"
 
 
 def synthetic_frame(horizon: int, issue: int, n_origins: int, seed: int = 0):
@@ -46,6 +51,17 @@ def synthetic_frame(horizon: int, issue: int, n_origins: int, seed: int = 0):
 
     Forecast forcing error grows with lead, which is the one structural fact
     the architectures are being asked to exploit.
+
+    ``anchor_obs`` -- the observation at issue time -- is part of "shaped
+    exactly like the real one" and was missing, so this mode did not check the
+    wiring it advertises. Five of the eight default architectures are anchored;
+    every one of them declares ``anchor_obs`` in ``needs_columns()``, and
+    without the column ``Anchored`` fell through to resolving the anchor inside
+    the frame it was handed. At predict time that frame is ONE origin's issued
+    rows, whose valid times are leads 1..h and never the origin itself, so the
+    anchor came back all-NaN, its mean came back NaN, the fillna fallback
+    filled nothing and sklearn raised ``Input X contains NaN``. The script's
+    own documented self-check has never completed.
     """
     rng = np.random.default_rng(seed)
     origins = pd.date_range("2022-01-01", periods=n_origins, freq=f"{issue}h", tz="UTC")
@@ -58,7 +74,27 @@ def synthetic_frame(horizon: int, issue: int, n_origins: int, seed: int = 0):
         tw = 0.6 * season + 0.3 * ta + rng.normal(0, 0.3, horizon)
         rows.append(pd.DataFrame({"analysis_time": o, "lead_hour": lead,
                                   "valid_time": vt, "TA": ta, cfg.TARGET: tw}))
-    return pd.concat(rows, ignore_index=True)
+    out = pd.concat(rows, ignore_index=True)
+    # Resolved over the WHOLE frame, once, which is the thing the per-origin
+    # fallback cannot do. The earliest origins have no earlier forecast
+    # covering their issue hour and so get NaN; `backtest` drops and counts
+    # those rows, and the warm-up excludes them anyway.
+    at_origin = out.drop_duplicates("valid_time").set_index("valid_time")[cfg.TARGET]
+    out["anchor_obs"] = out["analysis_time"].map(at_origin)
+    return out
+
+
+#: At most `--origins` origins, taken evenly across the record. This was
+#: `origins[:cap]` -- the EARLIEST cap -- so the design was chosen on the front
+#: of the record and then reported as the design: 120 of 943 eligible origins,
+#: 29 days in March and April, against 235 days and eight calendar months
+#: available. The search trades training-window length against how fast the
+#: season moves, and a month of one season cannot show that. The cap itself is
+#: real (the sweep pays for every origin in every cell), so this changes which
+#: origins are dropped, not how many. Review finding M4.
+#:
+#: Script 15 already had the fixed rule; `fx.thin_evenly` is now the only copy.
+spread = F.thin_evenly
 
 
 def main() -> int:
@@ -68,7 +104,8 @@ def main() -> int:
     ap.add_argument("--horizon", type=int, default=cfg.FORECAST_HORIZON_HOURS)
     ap.add_argument("--issue", type=int, default=cfg.FORECAST_ISSUE_INTERVAL_HOURS)
     ap.add_argument("--origins", type=int, default=120,
-                    help="cap on scored origins, for cost")
+                    help="cap on scored origins, for cost -- spread over the "
+                         "whole record, not taken from the front")
     ap.add_argument("--refit-every", type=int, nargs="+", default=[8, 24])
     ap.add_argument("--lead-group", type=int, default=24)
     ap.add_argument("--alpha", type=float, default=1.0)
@@ -98,14 +135,23 @@ def main() -> int:
     if not features:
         raise SystemExit("no forecast forcing columns found in the frame")
 
-    origins = [o for o in F.operational_origins(
-                   frame["valid_time"], args.issue,
-                   cfg.FORECAST_WARMUP_HOURS, args.horizon)
-               if o in set(frame.analysis_time)][:args.origins]
-    if not origins:
+    # `issued` is hoisted out of the comprehension on purpose. Written
+    # inline, `set(frame.analysis_time)` is rebuilt once per candidate
+    # origin -- 943 rebuilds over a 460,800-row column on the synthetic run,
+    # measured at six minutes of pure overhead before any model is fitted,
+    # and worse on the real archive.
+    issued = set(frame.analysis_time)
+    eligible = [o for o in F.operational_origins(
+                    frame["valid_time"], args.issue,
+                    cfg.FORECAST_WARMUP_HOURS, args.horizon)
+                if o in issued]
+    if not eligible:
         raise SystemExit("no origin has both a full warm-up behind it and a "
                          "full horizon of truth ahead of it")
-    print(f"features {features}   scored origins {len(origins)}\n")
+    origins = spread(eligible, args.origins)
+    span = f"{origins[0]:%Y-%m-%d} to {origins[-1]:%Y-%m-%d}"
+    print(f"features {features}   scored origins {len(origins)} "
+          f"of {len(eligible)} eligible, {span}\n")
 
     t0 = time.time()
     res = F.forecast_search(

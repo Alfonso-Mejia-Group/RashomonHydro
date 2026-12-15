@@ -11,6 +11,7 @@ The R comment block justifying pre-split imputation is reproduced in
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -226,6 +227,26 @@ def merge_sources(sources: Sources, include_depth_temps: bool = True,
     ``merge`` in R sorts by the join key, so we sort explicitly.  Column order
     is preserved because several downstream feature sets are defined by
     positional index in the original.
+
+    A REPEATED HOUR MULTIPLIES THROUGH THESE JOINS (review M5).
+
+    `date` is not unique. On the autumn clock change the wall-clock label
+    repeats, and the loggers write it twice -- the record's own test file
+    carries `11/6/2022 2:00` on two consecutive rows. Both parse to one
+    instant, in lubridate and here alike, so the key is duplicated in every
+    source at once.
+
+    A join on a duplicated key is a cross product, and there are three of
+    them. Two rows per source become 2*2 = 4, then 8, then 16 rows sharing a
+    single timestamp, and `na.omit` does not touch them because every one is
+    complete. Verified in R 4.6.2 on the record's own shape: 4 rows in,
+    18 out, 16 of them at the repeated instant.
+
+    So this is NOT a porting error -- it is what the original analysis did,
+    and changing it here would silently move every parity number. It is left
+    exactly as it was and reported instead, because sixteen copies of one
+    hour sitting in a training frame is the kind of thing that should not
+    have to be rediscovered.
     """
     out = sources.reservoir.merge(sources.met, on="date", how="inner")
     if include_depth_temps:
@@ -244,8 +265,31 @@ def merge_sources(sources: Sources, include_depth_temps: bool = True,
         out = out[(out["date"] >= span.min()) & (out["date"] <= span.max())]
         # Drop rows missing a PREDICTOR; keep rows missing only the target.
         predictors = [c for c in out.columns if c not in ("date", cfg.TARGET)]
-        return out.dropna(subset=predictors).reset_index(drop=True)
-    return out.dropna().reset_index(drop=True)
+        return _warn_repeated_instants(
+            out.dropna(subset=predictors).reset_index(drop=True))
+    return _warn_repeated_instants(out.dropna().reset_index(drop=True))
+
+
+def _warn_repeated_instants(out: pd.DataFrame) -> pd.DataFrame:
+    """Report rows that share a timestamp, without changing any of them.
+
+    See the fan-out note in :func:`merge_sources`. Deduplicating here would
+    break parity with the R, so this only counts and says so. Returns the
+    frame unchanged, and is called on the frame the caller actually gets --
+    counting before `dropna` would report rows that never arrive.
+    """
+    extra = out["date"].duplicated()
+    if not extra.any():
+        return out
+    worst = out.loc[out["date"].duplicated(keep=False), "date"].value_counts()
+    eg = ", ".join(f"{t:%Y-%m-%d %H:%M%z} x{n}" for t, n in worst.head(3).items())
+    warnings.warn(
+        f"{int(extra.sum()):,} of {len(out):,} merged rows repeat a timestamp "
+        f"already present ({len(worst)} instant(s) affected; worst: {eg}). "
+        "This is the autumn clock change fanning out through the joins, and "
+        "it matches the R -- see merge_sources. Nothing was dropped.",
+        RuntimeWarning, stacklevel=3)
+    return out
 
 
 def preprocess_all(

@@ -200,6 +200,10 @@
     gap: 6px 18px;
   }
   .provenance b { color: var(--ink-2); font-weight: 500; }
+  /* An unmet acceptance threshold is a finding about the whole bench, not a
+     detail of its provenance, so it does not get to look like one. */
+  .provenance .warn,
+  .provenance .warn b { color: var(--warn); font-weight: 600; }
 
   /* ---------- layout ---------- */
   .bench { display: grid; grid-template-columns: 318px minmax(0, 1fr); gap: 22px; align-items: start; }

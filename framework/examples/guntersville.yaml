@@ -26,7 +26,17 @@ target:
 data:
   adapter: guntersville.sources:TaildeckSource
   params:
-    root: data/
+    # A DECLARATION about the record behind the configured paths, and the
+    # only honest form this can take: the adapter cannot tell the TVA gage
+    # series from a plausible stand-in written to the same filenames, so it
+    # publishes a SHA-256 of each file it read and leaves the claim to
+    # whoever knows. `describe()` hard-coded `false` until review finding
+    # M7, which made it a statement about contents nobody had looked at.
+    #
+    # `root: data/` sat here instead. It pointed nowhere, was accepted and
+    # silently ignored, and is now rejected: the data root is
+    # RASHOMON_DATA_ROOT, read once in rashomon.paths.
+    synthetic: false
   exclusions:
     - from: "2024-09-15"
       reason: >-
@@ -109,7 +119,21 @@ evaluation:
     draws: 4000
     unit: auto          # resolves to origin_block for forecasting, block otherwise
     seed: 0
-  acceptance: 1.0       # degC^2 MSE -- stated, not inferred
+  # degC^2 MSE on the select window -- an RMSE of 1.22 degC. Stated, not
+  # inferred: it is the study's own acceptance criterion, which is what lets
+  # the Rashomon set mean "every model that meets the requirement".
+  #
+  # THIS NUMBER IS WRITTEN TWICE and must match `guntersville.config`'s
+  # MSE_ACCEPTANCE, which is where it is explained and where the R original's
+  # own filter is cited. YAML cannot read a Python constant, so
+  # `tests/test_acceptance_is_one_number.py` holds the two together instead.
+  #
+  # It was 1.0 here from the first commit while the constant said 1.5, so the
+  # scripts and the manifest runner built two different Rashomon sets from one
+  # record -- 166 of 256 candidates against 160 -- and the dashboard published
+  # the narrower one without either number being wrong anywhere it was read
+  # (review finding M8).
+  acceptance: 1.5
 
 forecast:
   # The second half of this project, and a genuinely different problem on the

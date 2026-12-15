@@ -33,6 +33,16 @@ vocabularies:
 
 If the axes were hardcoded, two of those three manifests could not load.
 
+Two artefacts *do* name the reservoir's three, and both are reservoir-project
+code rather than framework code: `src/rashomon/taxonomy_plot.py` draws the
+simplex figure with `accuracy_score` / `maintainability_score` /
+`interpretability_score` written into it, and `dashboard/tools/rank.js` emits
+those three as its output columns for the Python-vs-JavaScript parity check.
+Point either at the building or appliances manifest and it breaks. The
+loader, the scoring, the ranking and the dashboard itself are generic; the
+figure and the parity harness are not, and saying "never hard-coded" without
+that sentence overclaimed by exactly two files.
+
 Why three and not *n*: three is the largest number of competing concerns a
 reader can hold in one picture — a simplex is readable, a 5-cube is not —
 and the point of the exercise is a decision someone can defend, not a
@@ -93,9 +103,13 @@ is for.
   one that shows the approach survives data nobody designed.
 - **building electricity demand** — synthetic, so the generating process is
   written down and there is a *correct answer* to check against. Built
-  around a sensor that is accurate and a liability: it tracks occupancy
-  until the building changes its entry system part-way through the held-out
-  window.
+  around a sensor that is accurate and a liability: a door badge counts the
+  people a published schedule cannot see, then the building changes its
+  entry system part-way through the **selection** window. It is the most
+  accurate feature set on the window the ranking reads, its drift score
+  falls by a quarter there, and its error doubles on the hold-out. The break
+  sat in the held-out window until December 2026, where the ranking could
+  not see it and the trap model won the bench built to reject it.
 - **appliance energy use** — real, public, CC BY 4.0, someone else's data
   and someone else's decoys. The UCI authors added two random columns on
   purpose, so the dependency-surface metric is tested against noise this
@@ -184,20 +198,34 @@ figures that go in a paper.
 
 ## Has it been audited?
 
-Yes, adversarially, and the findings are written down in
-[docs/AUDIT.md](docs/AUDIT.md) along with what remains open. No leak was
-found; the two real defects were both the same mistake, a plausible number
-standing in for a missing one, and both are fixed.
+Yes, twice: adversarially from inside, and then by an outside reviewer who
+ran every script on a synthetic stand-in for the record. Both sets of
+findings are written down, in [docs/AUDIT.md](docs/AUDIT.md) and
+[docs/PORTING_NOTES.md](docs/PORTING_NOTES.md), along with what remains
+open.
 
-Half the candidates on the reference bench are **statistically
-indistinguishable** from the leader once autocorrelation is accounted for
-(4,501 rows carry about 85 independent observations). That is the project's
-own premise, measured.
+The internal audit found no leak from the data into a model, and said so
+too broadly: its probes could not see a pipeline reading the held-out block
+to CHOOSE, which is what the review found twice. Shuffling the target
+leaves that leak exactly where it was, because it is not in the data -- it
+is in which number the code ranked on. Both are fixed, and `test_leakage.py`
+now asks the question directly: run the same search against two different
+hold-out blocks and require everything that decides to come out identical.
+
+Two thirds of the compared candidates on the reference bench are
+**statistically indistinguishable** from the leader once autocorrelation is
+accounted for: 28 of 42, with an effective sample size between 8 and 35
+drawn from 1,500 paired hours. That is the project's own premise, measured.
+
+The figure was 43% while the leader was chosen on the window the verdicts
+were then measured on. Choosing it on the selection window instead -- which
+is what the rest of this page already claimed was happening -- raised it.
+Testing a winner on the evidence that crowned it manufactures distinctions.
 
 ## Checking it
 
 ```
-python -m pytest                         # 258 tests, ~45s, fits no model
+python -m pytest                         # 709 tests, ~2.5 min
 
 python framework/verify_examples.py      # 3 examples, manifests + adapters + plugins
 python framework/test_embargo.py         # the leak measurement
@@ -205,11 +233,27 @@ python framework/test_layering.py        # core imports no example
 python framework/verify_equivalence.py   # manifest path == hardcoded path
 ```
 
-All of it runs in seconds and fits no models. The pytest suite is the one to
-wire into CI; the four scripts print human-readable reports of the same
-properties, which is what you want when one of them fails.
+The four scripts run in seconds and fit no models. The pytest suite takes
+about two and a half minutes and does fit models -- small ones, on generated
+frames, because several properties worth testing (what an architecture scores
+when it ignores its learner, whether two references agree) cannot be checked
+without fitting something.
 
-Tests that need data an example does not ship **skip** rather than fail. The
+This line read "267 tests, ~57s, fits no model" and all three were wrong:
+measured, 709 collected and 153 s. Counting the suite is the sort of claim
+that is true on the day it is written and never again, so it is quoted here
+as a measurement rather than a promise -- run the command for the number
+that is true today.
+
+The pytest suite is the one to wire into CI; the four scripts print
+human-readable reports of the same properties, which is what you want when
+one of them fails.
+
+Tests that need data an example does not ship **skip** rather than fail --
+measured, not assumed: against an empty data root the suite reports 15 skips
+and no failures. It did not hold until recently; one test read the real
+appliances record through a helper that never checked the file was there,
+and failed where its neighbours skipped. The
 reservoir record is not committed (it is public, but large) and the
 appliances CSV is fetched on demand, so neither is present on a fresh clone — and a red suite there would
 only teach a contributor to ignore red suites.
@@ -223,10 +267,16 @@ declared transformations under an embargo, score on the selection window,
 report from the held-out one, rank), the dashboard, and the prediction
 traces behind it.
 
-**Still wired to the reservoir example:** the hyperparameter search, the
-bootstrap confidence intervals, and the forecast half — which is not in the
-manifest schema at all, so a manifest-driven bench has one use rather than
-two and the page hides the toggle accordingly.
+**Still wired to the reservoir example:** the hyperparameter search.
+
+That list used to read "the hyperparameter search, the bootstrap confidence
+intervals, and the forecast half — which is not in the manifest schema at
+all". The bootstrap reads `evaluation.bootstrap` from the manifest; the
+forecast half has a `forecast:` block in `manifest.schema.json` and runs for
+any adapter offering `forecast_frame`, which the reservoir adapter now does;
+and the dashboard export is `--export`. Three of the four claims had been
+false for some time. A scope note is the first thing a reader believes and
+the last thing anyone updates.
 
 That boundary is where it is on purpose. The core loop had to be general for
 the claim to mean anything, so it was made general first. The rest is work,

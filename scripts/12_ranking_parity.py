@@ -69,15 +69,25 @@ here instead of being quietly aligned:
      returns 1.0 for the whole column.
 
   2. A relative metric with no finite value anywhere in the basis.
-     Python returns 0.5 (neutral); the JavaScript returns 1.0 (best). The
-     JavaScript contradicts its own comment here and Python has the more
+     Python returns NaN, dropping the metric and renormalising the rest of
+     its category; the JavaScript returns 1.0 (best) for the whole column.
+     The JavaScript contradicts its own comment here and Python has the more
      defensible reading, but changing it alters what the page shows, so it
      is a decision to take on purpose.
 
+RECONCILED, and listed here only so the list does not look shorter than its
+history:
+
   3. A metric named in the taxonomy but missing from the candidate columns.
-     Python drops it and renormalises the remaining weights in that category;
-     the JavaScript scores it 0.5 and leaves its weight in place. Different
-     axis scores follow."""
+     Both sides now drop it and renormalise the remaining weights in that
+     category. They did not always: the JavaScript scored it 0.5 and left
+     its weight in place.
+
+This block went stale in both of its surviving entries at once, because the
+0.5-for-unmeasured defect was fixed on BOTH sides and nothing sent anyone
+back to the prose describing it. Item 2 still named Python's old 0.5; item 3
+described a divergence that no longer exists. A list of known differences
+that is not re-read is worse than no list, because it is believed."""
 
 
 def js_rank(data: dict, use: str, out: str, axis: dict, metric: dict) -> list:

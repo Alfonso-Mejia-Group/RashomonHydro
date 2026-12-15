@@ -191,6 +191,7 @@ def main() -> None:
             report_holdout(ranked)
 
             tag = f"{model_use.value}_{label.split(',')[0].replace(' ', '_')}"
+            cfg.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
             txp.selection_figure(ranked, prefs,
                                  path=cfg.OUTPUT_DIR / f"selection_{tag}.png",
                                  title=f"{model_use.value} — {label}")

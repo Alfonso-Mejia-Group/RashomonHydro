@@ -100,13 +100,24 @@ class Persistence(AnchoredDirect):
     n_models = 0
     description = "last observation held flat; the floor, not a model"
 
-    # Auditability, declared rather than inferred. `n_models = 0` tells the
-    # runner this architecture fits nothing, so it will not read the learner
-    # it was crossed with -- correctly, since persistence ignores it. That
-    # leaves the axis blank unless the architecture says something, and here
-    # there is something true to say: the rule has no parameters to be opaque
-    # about and no randomness to reproduce. Both are claims about this class,
-    # which is what `protocols.ModelMetric.assigned_per_family` is for.
+    # Auditability, declared rather than inferred. This architecture fits
+    # nothing, so there is no learner for the axis to be read off, and the
+    # runner will not read one: it notices that `fit` never calls the factory
+    # and leaves the axis blank unless the architecture says something. Here
+    # there is something true to say -- the rule has no parameters to be
+    # opaque about and no randomness to reproduce. Both are claims about this
+    # class, which is what `protocols.ModelMetric.assigned_per_family` is for.
+    #
+    # `n_models = 0` above is the same fact DECLARED. It is what the
+    # operational-complexity number should be, and the runner checks it
+    # against what the run observed rather than taking it on trust; see
+    # `_WatchedFactory` in `rashomon.cli` and review finding M6.
+    #
+    # The same measurement is why this class appears ONCE in the bench
+    # instead of once per learner. It is crossed with the model repository
+    # like any other architecture, but the first card settles it: the factory
+    # goes uncalled, the remaining cards would reproduce the row exactly, and
+    # they are not run.
     reproducibility = 1.0
     structural_transparency = 1.0
 

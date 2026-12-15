@@ -12,6 +12,8 @@ dropped into the shared trial harness.
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator, RegressorMixin
@@ -24,15 +26,63 @@ from sklearn.svm import SVR
 # Scaling shared by the kernlab models
 # --------------------------------------------------------------------------- #
 
+#: How a fitted model reacts to a constant column in its training window.
+#:
+#: ``"kernlab"``  reproduce kernlab: scale NOTHING, not even y.
+#: ``"drop"``     remove the constant columns and scale the rest normally.
+CONSTANT_COLUMN_MODES = ("kernlab", "drop")
+
+
+def constant_columns(X) -> np.ndarray:
+    """Indices of columns with zero (or undefined) variance.
+
+    kernlab's test is ``!sapply(x, var)``, which is zero variance, and NaN
+    counts because a column it cannot take the variance of is one it cannot
+    scale either.
+    """
+    a = np.asarray(X, dtype="float64")
+    if a.ndim == 1:
+        a = a.reshape(-1, 1)
+    sd = a.std(axis=0, ddof=1) if a.shape[0] > 1 else np.zeros(a.shape[1])
+    return np.flatnonzero((sd == 0) | ~np.isfinite(sd))
+
+
 class _Scaler:
     """kernlab's ``scaled=TRUE``: centre and scale by the n-1 standard deviation.
 
-    Constant columns are passed through unscaled, as kernlab does (it drops them
-    from the scaling set rather than dividing by zero).
+    A CONSTANT COLUMN TURNS THE WHOLE THING OFF, which is kernlab's rule and
+    was review finding H8. This used to skip the offending column and scale
+    the rest, which is the reasonable reading and not what the library does:
+
+        if (any(co <- !sapply(x[, scaled, drop = FALSE], var))) {
+            warning(... "constant. Cannot scale data.")
+            scale <- rep(FALSE, ncol(x))
+        }
+
+    `rep(FALSE, ncol(x))` is every column, and because y is scaled from
+    inside the same block, y stops being scaled too. The consequences are
+    not cosmetic: a dot-product GP fitted on uncentred y has no intercept,
+    and `gausspr`'s fixed `var = 1` noise and `ksvm`'s `epsilon = 0.1` then
+    act on raw degrees rather than standard deviations. The reviewer
+    measured 5 of 8 feature sets diverging from R, the GP's test RMSE by up
+    to 0.25 degC and the SVM's by up to 1.0 degC.
+
+    `disabled_` records that it happened, so a caller can say so rather than
+    reporting an unscaled fit as though it were a scaled one.
     """
 
-    def fit(self, a: np.ndarray) -> "_Scaler":
+    def fit(self, a: np.ndarray, enabled: bool = True) -> "_Scaler":
         a = np.asarray(a, dtype="float64")
+        if a.ndim == 1:
+            a = a.reshape(-1, 1)
+        const = constant_columns(a)
+        self.constant_columns_ = const
+        self.disabled_ = bool(not enabled or const.size)
+        if self.disabled_:
+            # kernlab does not centre either: `scale()` is simply not called.
+            self.center_ = np.zeros(a.shape[1])
+            self.scale_ = np.ones(a.shape[1])
+            return self
         self.center_ = a.mean(axis=0)
         sd = a.std(axis=0, ddof=1)
         sd = np.where((sd == 0) | ~np.isfinite(sd), 1.0, sd)
@@ -45,8 +95,69 @@ class _Scaler:
     def inverse(self, a: np.ndarray) -> np.ndarray:
         return np.asarray(a, dtype="float64") * self.scale_ + self.center_
 
-    def fit_transform(self, a: np.ndarray) -> np.ndarray:
-        return self.fit(a).transform(a)
+    def fit_transform(self, a: np.ndarray, enabled: bool = True) -> np.ndarray:
+        return self.fit(a, enabled=enabled).transform(a)
+
+
+def _fit_scalers(model, X, y):
+    """Fit a model's x and y scalers together, honouring its constant-column mode.
+
+    Shared because `GaussprLinear` and `SvmLinear` must agree: in kernlab the
+    decision is taken once, in one block, and switches off x AND y. Fitting
+    the two scalers independently is what let the port scale y while kernlab
+    did not.
+
+    Returns the standardised (Xs, ys). Sets `kept_columns_` -- the columns
+    actually fitted on, which is all of them unless the mode is "drop".
+    """
+    mode = getattr(model, "constant_columns", "kernlab")
+    if mode not in CONSTANT_COLUMN_MODES:
+        raise ValueError(
+            f"constant_columns must be one of {CONSTANT_COLUMN_MODES}, "
+            f"got {mode!r}")
+
+    X = np.asarray(X, dtype="float64")
+    y = np.asarray(y, dtype="float64").ravel()
+    const = constant_columns(X)
+
+    if mode == "drop" and const.size:
+        keep = np.setdiff1d(np.arange(X.shape[1]), const)
+        if keep.size == 0:
+            raise ValueError(
+                "every training column is constant; there is nothing to fit")
+        model.kept_columns_ = keep
+        model.dropped_columns_ = const
+        X = X[:, keep]
+        const = constant_columns(X)          # none, by construction
+    else:
+        model.kept_columns_ = np.arange(X.shape[1])
+        model.dropped_columns_ = np.empty(0, dtype=int)
+
+    # kernlab decides once and applies the answer to both.
+    enabled = not const.size
+    model.scaling_disabled_ = not enabled
+    if not enabled:
+        warnings.warn(
+            "Variable(s) " + ", ".join(str(int(i)) for i in const)
+            + " constant. Cannot scale data. Following kernlab, scaling is "
+              "switched off for EVERY column and for y, so this fit has no "
+              "intercept and its noise and epsilon act on raw units. Pass "
+              "constant_columns='drop' to remove the constant column instead.",
+            RuntimeWarning, stacklevel=3)
+
+    model.x_scaler_ = _Scaler().fit(X, enabled=enabled)
+    model.y_scaler_ = _Scaler().fit(y.reshape(-1, 1), enabled=enabled)
+    return (model.x_scaler_.transform(X),
+            model.y_scaler_.transform(y.reshape(-1, 1)).ravel())
+
+
+def _take_kept(model, X):
+    """Subset prediction inputs to the columns the model was fitted on."""
+    a = np.asarray(X, dtype="float64")
+    keep = getattr(model, "kept_columns_", None)
+    if keep is None or keep.size == a.shape[1]:
+        return a
+    return a[:, keep]
 
 
 # --------------------------------------------------------------------------- #
@@ -143,12 +254,17 @@ class GaussprLinear(BaseEstimator, RegressorMixin):
 
     def __init__(self, var: float | str = 1.0, solver: str = "auto",
                  amplitude: float | str = "split", cal_fraction: float = 0.25,
-                 cal_gap: int = 36):
+                 cal_gap: int = 36, constant_columns: str = "kernlab"):
         self.var = var
         self.solver = solver
         self.amplitude = amplitude
         self.cal_fraction = cal_fraction
         self.cal_gap = cal_gap
+        # "kernlab" reproduces the library, including its rule that one
+        # constant column switches off all scaling. "drop" removes the
+        # constant columns instead, which is the better model and not what
+        # the thesis was fitted with. See `_fit_scalers`.
+        self.constant_columns = constant_columns
 
     def _resolve_hypers(self, Xs, ys):
         """Set ``var_`` and ``amplitude_``, fitting either if asked."""
@@ -251,10 +367,7 @@ class GaussprLinear(BaseEstimator, RegressorMixin):
         X = np.asarray(X, dtype="float64")
         y = np.asarray(y, dtype="float64").ravel()
 
-        self.x_scaler_ = _Scaler().fit(X)
-        self.y_scaler_ = _Scaler().fit(y.reshape(-1, 1))
-        Xs = self.x_scaler_.transform(X)
-        ys = self.y_scaler_.transform(y.reshape(-1, 1)).ravel()
+        Xs, ys = _fit_scalers(self, X, y)
 
         n, p = Xs.shape
         self._resolve_hypers(Xs, ys)
@@ -297,7 +410,7 @@ class GaussprLinear(BaseEstimator, RegressorMixin):
         return self
 
     def predict(self, X):
-        Xs = self.x_scaler_.transform(np.asarray(X, dtype="float64"))
+        Xs = self.x_scaler_.transform(_take_kept(self, X))
         if self.solver_ == "dual":
             mu_s = (Xs @ self.X_train_.T) @ self.alpha_
         else:
@@ -323,7 +436,7 @@ class GaussprLinear(BaseEstimator, RegressorMixin):
             latent mean.  ``True`` adds the observation noise to give a genuine
             predictive interval for a new observation.
         """
-        Xs = self.x_scaler_.transform(np.asarray(X, dtype="float64"))
+        Xs = self.x_scaler_.transform(_take_kept(self, X))
         if self.solver_ == "dual":
             k_star = Xs @ self.X_train_.T              # (m, n)
             v = _cho_solve_mat(self.L_, k_star.T)      # (n, m)
@@ -403,6 +516,17 @@ class GaussprLinear(BaseEstimator, RegressorMixin):
         idx.update(int(i) for i in nan_cols)
         idx = sorted(idx)
 
+        # `missing` names columns of the ORIGINAL design. Under
+        # constant_columns="drop" the model was fitted on a subset, so the
+        # indices have to be carried across -- and a request to marginalise
+        # a column that was dropped is satisfied by doing nothing, because a
+        # constant input carries no weight to integrate out.
+        keep = getattr(self, "kept_columns_", None)
+        if keep is not None and keep.size != values.shape[1]:
+            pos = {int(c): k for k, c in enumerate(keep)}
+            idx = sorted({pos[i] for i in idx if i in pos})
+            values = values[:, keep]
+
         # Standardise, then zero the missing columns: zero IS the prior mean of
         # a standardised input, so this is marginalisation, not imputation.
         Xs = self.x_scaler_.transform(np.nan_to_num(values, nan=0.0))
@@ -410,6 +534,39 @@ class GaussprLinear(BaseEstimator, RegressorMixin):
             Xs[:, idx] = 0.0
 
         w = self.w_ if self.solver_ == "primal" else self.X_train_.T @ self.alpha_
+
+        # THE MOMENTS OF x_missing ARE SETTLED FIRST, and the missing columns
+        # are replaced by that distribution's MEAN before anything at all is
+        # evaluated. The mean correction used to be applied to `mu_s` alone,
+        # after the variance had already been computed with the columns at
+        # zero -- so the conditional branch predicted at E[x_m | x_o] and
+        # reported the uncertainty of a prediction at the prior mean, two
+        # different points, in the same call.
+        cond_cov = None
+        if idx:
+            obs = [j for j in range(Xs.shape[1]) if j not in set(idx)]
+            if conditional and obs:
+                # Marginalise over p(x_missing | x_observed).  For jointly
+                # Gaussian standardised inputs this is closed form:
+                #   E[x_m | x_o]   = S_mo S_oo^-1 x_o
+                #   Cov[x_m | x_o] = S_mm - S_mo S_oo^-1 S_om
+                # The conditional mean shifts the prediction back toward what
+                # the surviving inputs imply, and the conditional covariance --
+                # not the prior -- sets the added variance.
+                S = self.input_cov_
+                S_oo = S[np.ix_(obs, obs)]
+                S_mo = S[np.ix_(idx, obs)]
+                S_mm = S[np.ix_(idx, idx)]
+                # Ridge for numerical safety; the inputs here are near-singular.
+                S_oo = S_oo + 1e-10 * np.eye(len(obs))
+                gain = np.linalg.solve(S_oo, S_mo.T).T          # S_mo S_oo^-1
+                Xs[:, idx] = Xs[:, obs] @ gain.T
+                cond_cov = S_mm - gain @ S_mo.T
+            else:
+                # Prior marginalisation: standardised inputs are N(0, I), so
+                # the mean is the zero already in place.
+                cond_cov = np.eye(len(idx))
+
         mu_s = Xs @ w
 
         if self.solver_ == "primal":
@@ -421,36 +578,73 @@ class GaussprLinear(BaseEstimator, RegressorMixin):
             var_s = (np.einsum("ij,ij->i", Xs, Xs)
                      - np.einsum("ij,ji->i", k_star, v))
 
+        # Variance from not knowing x_missing. Kept SEPARATE from the GP's
+        # own variance because the two are on different scales -- see the
+        # amplitude note below, which is the whole of review finding H7.
+        extra = 0.0
         if idx:
-            if conditional and len(idx) < Xs.shape[1]:
-                # Marginalise over p(x_missing | x_observed).  For jointly
-                # Gaussian standardised inputs this is closed form:
-                #   E[x_m | x_o]   = S_mo S_oo^-1 x_o
-                #   Cov[x_m | x_o] = S_mm - S_mo S_oo^-1 S_om
-                # The conditional mean shifts the prediction back toward what
-                # the surviving inputs imply, and the conditional covariance --
-                # not the prior -- sets the added variance.
-                obs = [j for j in range(Xs.shape[1]) if j not in set(idx)]
-                S = self.input_cov_
-                S_oo = S[np.ix_(obs, obs)]
-                S_mo = S[np.ix_(idx, obs)]
-                S_mm = S[np.ix_(idx, idx)]
-                # Ridge for numerical safety; the inputs here are near-singular.
-                S_oo = S_oo + 1e-10 * np.eye(len(obs))
-                gain = np.linalg.solve(S_oo, S_mo.T).T          # S_mo S_oo^-1
-                mu_s = mu_s + (Xs[:, obs] @ gain.T) @ w[idx]
-                cond_cov = S_mm - gain @ S_mo.T
-                var_s = var_s + float(w[idx] @ cond_cov @ w[idx])
-            else:
-                # Prior marginalisation: standardised inputs have variance 1.
-                var_s = var_s + float(np.sum(w[idx] ** 2))
+            extra = float(w[idx] @ cond_cov @ w[idx])
+
+            # E[v(x)] IS NOT v(E[x]). The latent variance is a quadratic form
+            # v(x) = x' M x in both solvers, and for x_m ~ N(mu, Sigma)
+            #
+            #     E[x' M x] = xbar' M xbar + trace(M_mm Sigma)
+            #
+            # The first part is what the line above computed, now that the
+            # missing columns hold the right mean. The second was missing
+            # outright, so the reported uncertainty omitted the curvature of
+            # the variance surface over everything x_missing could have been
+            # -- the larger the gap being marginalised, the more it left out.
+            # It is per unit of prior amplitude, like the rest of this term.
+            var_s = var_s + float(np.trace(
+                self._latent_quadratic_block(idx) @ cond_cov))
+
         if include_noise:
             var_s = var_s + self.var_
 
+        # AMPLITUDE SCALES THE GP'S TERMS, NOT THIS ONE. The latent variance
+        # and the noise are expressed per unit of prior amplitude, exactly as
+        # `predict_sd` documents, so the amplitude multiplies them together.
+        #
+        # `extra` is not on that scale. It is w' Cov[x_m | x_o] w, with `w`
+        # the POSTERIOR MEAN weights, which already map standardised x to
+        # standardised y -- a variance in standardised-y units, finished.
+        # Adding it before this line multiplied it by an amplitude it was
+        # never expressed in. While the amplitude was pinned at 1 that was a
+        # multiplication by one and nothing moved; once it was fitted it
+        # became a silent shrinkage of the one term that exists to say the
+        # model knows less. Measured on a ten-sensor string with a fitted
+        # amplitude of 0.107, the term came out at 0.108 of its true value.
+        #
+        # A metric that rewards degrading gracefully was reading an
+        # uncertainty that barely grew when an input was taken away.
         var_s = np.clip(var_s, 0.0, None) * self.amplitude_
+        var_s = var_s + extra
         mean = self.y_scaler_.inverse(mu_s.reshape(-1, 1)).ravel()
         sd = np.sqrt(var_s) * self.y_scaler_.scale_[0]
         return mean, sd
+
+    def _latent_quadratic_block(self, idx) -> np.ndarray:
+        """The ``idx`` block of M, where the latent variance is ``x' M x``.
+
+        Needed because ``E[x' M x]`` over a random ``x_missing`` carries a
+        ``trace(M_mm Cov)`` term that evaluating at a point cannot produce.
+        Both solvers give a pure quadratic form, with no linear or constant
+        part, which is what makes the identity exact rather than an
+        approximation:
+
+            primal   v(x) = var * x' A^-1 x,  A = Xtr'Xtr + var I
+            dual     v(x) = x' (I - Xtr' K^-1 Xtr) x,  K = Xtr Xtr' + var I
+
+        Returned per unit of prior amplitude, matching ``predict_sd``.
+        """
+        idx = list(idx)
+        if self.solver_ == "primal":
+            e = np.zeros((self.A_chol_.shape[0], len(idx)))
+            e[idx, np.arange(len(idx))] = 1.0
+            return self.var_ * _cho_solve_mat(self.A_chol_, e)[idx, :]
+        Xm = self.X_train_[:, idx]
+        return np.eye(len(idx)) - Xm.T @ _cho_solve_mat(self.L_, Xm)
 
     @property
     def coef_(self) -> np.ndarray:
@@ -490,19 +684,17 @@ class SvmLinear(BaseEstimator, RegressorMixin):
     """
 
     def __init__(self, C: float = 1.0, epsilon: float = 0.1, tol: float = 1e-3,
-                 max_iter: int = -1):
+                 max_iter: int = -1, constant_columns: str = "kernlab"):
         self.C = C
         self.epsilon = epsilon
         self.tol = tol
         self.max_iter = max_iter
+        self.constant_columns = constant_columns
 
     def fit(self, X, y):
         X = np.asarray(X, dtype="float64")
         y = np.asarray(y, dtype="float64").ravel()
-        self.x_scaler_ = _Scaler().fit(X)
-        self.y_scaler_ = _Scaler().fit(y.reshape(-1, 1))
-        Xs = self.x_scaler_.transform(X)
-        ys = self.y_scaler_.transform(y.reshape(-1, 1)).ravel()
+        Xs, ys = _fit_scalers(self, X, y)
 
         self.model_ = SVR(kernel="linear", C=self.C, epsilon=self.epsilon,
                           tol=self.tol, max_iter=self.max_iter)
@@ -511,7 +703,7 @@ class SvmLinear(BaseEstimator, RegressorMixin):
         return self
 
     def predict(self, X):
-        Xs = self.x_scaler_.transform(np.asarray(X, dtype="float64"))
+        Xs = self.x_scaler_.transform(_take_kept(self, X))
         return self.y_scaler_.inverse(self.model_.predict(Xs).reshape(-1, 1)).ravel()
 
     @property

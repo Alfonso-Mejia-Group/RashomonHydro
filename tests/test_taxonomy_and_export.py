@@ -190,7 +190,7 @@ def test_a_model_with_no_skill_over_the_reference_is_not_ranked():
     assert s.loc["skilless", "eligible"] is False or not s.loc["skilless", "eligible"]
     assert pd.isna(s.loc["skilless", "overall_score"]), "excluded means unranked"
     assert s.loc["works", "eligible"]
-    assert s.loc["works", "overall_score"] == s.loc["works", "overall_score"]
+    assert pd.notna(s.loc["works", "overall_score"]), "ranked means scored"
 
 
 def test_the_excluded_candidate_keeps_its_standing_in_the_frame():

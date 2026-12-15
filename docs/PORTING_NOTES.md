@@ -2923,3 +2923,1239 @@ An easy evaluation window, an uneven evaluation set, and a nominal sample size
 forty times the effective one each flattered the fitted models, and all three
 had to be removed before the number stopped moving. None of the three was
 visible in the ranking itself.
+
+## 36. The forecast half was never split, and its reference leaked (2026-12-14)
+
+Review finding C3, in two parts. Both were measured before they were fixed, and
+the second is the larger of the two.
+
+### 36.1 Every forecast candidate was ranked on the whole record
+
+The manifest runner scored each forecast candidate on all 2,839 origins -- the
+training span, the selection window and the hold-out, pooled -- and then
+reported the best of them. Scripts 15, 16 and 17 did the same on their own
+origin list.
+
+The defence for this, held here and in the Guntersville scripts, was that a
+rolling-origin backtest is already out of sample: at every origin the model is
+refitted on data strictly before issue time and never sees what it is scored
+against. That is true and it is not the point. Being out of sample protects one
+candidate's number. It does nothing about taking the maximum of fifty-five noisy
+draws and quoting it as a measurement. Section 17 made exactly this argument for
+the simulation half in September and the forecast half never inherited it.
+
+`forecasting.split_origins` now partitions origins, and both of its halves carry
+weight:
+
+    start <= origin   AND   origin + horizon < end
+
+The first clause separates the ranked window from the reported one. The second
+stops them sharing observations. At a 384 h horizon an origin issued on the last
+day of the selection window verifies sixteen days into the hold-out, so without
+it the truth that chose the winner and the truth that reports it are partly the
+same hours. Requiring the whole horizon to land inside the window costs the last
+`horizon` of origins in each -- about 7% of a seven-month window -- and buys the
+only thing the split is for.
+
+It also gives the hold-out an upper bound, which it had never had. The bench
+ends at 2024-09-15 because the Taildeck gage steps -2.2 degC there; origins were
+being scored to 2024-09-27, verifying into October, against a reference this
+project's own documentation calls unusable.
+
+The split is the framework's, shared with the manifest runner, so the scripts
+and the runner cannot drift apart on it.
+
+### 36.2 The climatology reference was fitted on the window it scored
+
+Larger, and invisible from the ranking. The learned reference was built from
+
+    frame.analysis_time < SELECT_START
+
+A row's `analysis_time` is when the forecast was issued; its `valid_time` is the
+hour it verifies against, up to 384 h later. Filtering on the first keeps every
+observation a pre-boundary origin verified against, so the table was fitted on
+the first fortnight of the window it then scored.
+
+On a thick record that is a rounding error. On this one it is the answer. The
+archive starts 2021-07-15 and the gage is out 2022-07 to 2022-10, so an
+early-July hour-of-year key had exactly ONE contributing year -- and it was the
+leaked one. Measured on the real archive:
+
+    reference vs observation, first 384 h of the selection window
+      filtered on analysis_time    RMSE 0.0138 degC
+      filtered on valid_time       RMSE 0.4754 degC
+
+Two things read that table, not one. Skill is `1 - MSE/MSE_ref`, so a reference
+with no error on some rows deflates skill there for every candidate alike --
+wrong, but even-handed. `DampedPersistence` is BUILT from the same callable, so
+on those rows one of the bench's two baselines was being handed the observation.
+A leak in the scale is a bias; a leak in a candidate is a result.
+
+### 36.3 The forecast half, re-measured
+
+Supersedes sections 31 and 35. Same pinned 55-candidate pool, now ranked on
+select and reported on hold-out, with the reference filtered on valid time.
+
+    select    120 origins  2023-07-01 -> 2024-01-14   rows_verified 0.9922
+    holdout   120 origins  2024-02-01 -> 2024-08-28   rows_verified 0.8330
+    reference  hour-of-year climatology from 259,030 rows verifying before
+               2023-07-01
+
+A single `rows_verified` for all 55, which is section 34.2's requirement still
+holding: no candidate buys an easier evaluation set by needing less.
+
+    architecture              best select   via                 its holdout  models
+    autoregressive                  1.181   Huber                     0.917       1
+    damped-persistence              1.315   --                        1.191       0
+    persistence                     1.519   --                        1.562       0
+    single+anchor                   1.609   GLM                       1.897       1
+    lead-as-feature+anchor          1.609   GLM                       1.897       1
+    per-lead-band-24h+anchor        1.874   Ridge                     2.044      16
+    per-lead-band-6h+anchor         1.875   Ridge                     2.045      64
+    autoregressive-ss0.5            2.692   Huber                     3.351       1
+    autoregressive-ss0              4.787   PCR                       6.112       1
+
+The leader is chosen on select and reported on hold-out, for the first time on
+this half: `Huber/autoregressive`, select 1.1811, hold-out 0.9168. It also
+happens to be first on hold-out, which is a fact about this bench and not a
+property of the method -- section 17's simulation leader ranks 96th there.
+
+### 36.4 The zero-parameter baseline still cannot be separated
+
+Section 35.1 put the leader's margin over damped persistence at 0.005 degC on
+common rows. Honest windows and an unleaked reference move it a long way in the
+other direction:
+
+    section 35   common rows, leaked reference, no split    0.005
+    here         select window                              0.134
+    here         hold-out window                            0.274
+
+That looks like the finding reversing. It does not. Script 16's paired
+moving-block bootstrap, run on its own 195-origin hold-out set, still cannot
+separate them:
+
+    GLM/autoregressive         -0.067  [-0.202,  0.047]   INDISTINGUISHABLE
+    Ridge/autoregressive       -0.063  [-0.198,  0.051]   INDISTINGUISHABLE
+    GPR-linear/autoregressive  -0.063  [-0.198,  0.051]   INDISTINGUISHABLE
+    DampedPersistence          +0.111  [-0.072,  0.301]   INDISTINGUISHABLE
+    ------------------------------------------------------------------
+    Persistence                +0.500  [ 0.297,  0.658]   worse than leader
+
+    16 of 19 compared candidates are indistinguishable from the leader
+
+So the claim from section 35.3 survives the correction that was most likely to
+destroy it: at this level of data sparsity the Rashomon set contains a model
+with no parameters, and seven months of hold-out cannot separate it from the
+best thing in a fifty-five candidate pool. Flat persistence IS separable, so the
+record still distinguishes "the anomaly decays" from "it does not" while
+refusing to distinguish "a fitted model" from "the decay law".
+
+The point estimate moved by a factor of fifty and the verdict did not, which is
+the argument for reporting the interval rather than the margin.
+
+### 36.5 One claim loses its evidence again
+
+Section 35.2 recorded the 1 -> 384 monotonicity result as finally supported.
+This run cannot repeat it. The candidate pool is now pinned to the file measured
+on 2026-12-02 (section 34's wall-clock fix), and `per-lead-band-1h+anchor` is
+over budget for every learner in it, so the 384-model column is absent:
+
+    models to maintain      1      16      64     384
+    best select RMSE     1.609   1.874   1.875     --
+    best holdout RMSE    1.897   2.044   2.045     --
+
+What the run does support is weaker than section 35.2 claimed and worth stating
+exactly: one fitted object beats sixteen, and sixteen is indistinguishable from
+sixty-four to three decimals. "Monotonically worse" is not shown; "no better,
+and sixteen times the maintenance" is.
+
+Section 31.3 recorded the same gap for the same reason. It is a cost guard
+working as designed, not a defect, and the honest form of the claim is the one
+above until somebody pays for the sweep.
+
+### 36.6 What a reader should take from sections 29, 31, 32, 35 and 36
+
+Five measurements of one number, each removing something that flattered the
+fitted models, and one -- this one -- removing something that flattered the
+baseline instead:
+
+    section 29   interim split, two winter months          margin 2.7x
+    section 31   bench's own windows, own row sets         margin 1.33x
+    section 32   paired bootstrap on that                  not separable
+    section 35   bench's own windows, common rows          margin 0.005
+    section 36   split origins, unleaked reference         margin 0.274, still
+                                                           not separable
+
+Four of the five corrections moved the point estimate. None moved the verdict.
+
+## 37. "Not measured" and "measured at nothing" were the same value (2026-12-14)
+
+Review finding H1. A maintainability metric that could not divide returned NaN,
+and NaN is an abstention everywhere downstream: the axis average renormalises
+over the metrics a candidate actually carries, so the candidate's score is
+redistributed onto whatever is left. A model that failed completely was handed
+that redistribution as a reward.
+
+Both ratio metrics had the shape:
+
+    drift_robustness      = skill(last month) / skill(first month)
+    input_loss_robustness = skill(worst feed dropped) / skill(all feeds)
+
+and both returned NaN when the denominator was not positive. "The model had no
+skill to begin with, so we cannot express what it retained as a fraction" is
+arithmetically true and operationally backwards. The honest answer is 0.0 --
+*it retained none of it* -- and that is a measurement, not a gap.
+
+    NaN  =  we did not look
+    0.0  =  we looked, and the answer is none
+
+### 37.1 The threshold is not zero
+
+`scores[0] <= 0` alone was not enough. The appliances bench's entire top eight
+survived it: every one had a first-month skill fractionally above zero and a
+drift score fractionally below one. A denominator of 0.004 does not make the
+ratio meaningful, it makes it loud.
+
+`MIN_INITIAL_SKILL = 0.05` is the floor instead. It is not tuned to that bench:
+it is a tenth of the level the paper treats as the boundary of a usable model,
+and it is the same conclusion the declared acceptance threshold reaches
+independently -- no appliances candidate comes within 70% of the manifest's
+4,900 Wh^2. Two gates agreeing is the reason to believe the number; being
+convenient is not.
+
+The sign guard stays separate from the magnitude guard and is not reachable by a
+caller: `max(0.0, ...)`. They are not the same check. The magnitude floor is a
+judgement about information; the sign guard is what keeps the denominator
+finite, and passing `min_initial_skill=-1.0` used to raise ZeroDivisionError on
+a model scoring exactly 0.000.
+
+### 37.2 A third path the finding did not name
+
+`drift_robustness` built its own hour-of-year climatology and scored against
+that, while every accuracy metric on the same candidate scored against the
+reference the manifest declares. Two axes, two baselines, and no mention of it
+anywhere -- so a published `drift_robustness` of 1.000 could mean "stable
+against a baseline this project never chose".
+
+On the appliances bench, whose declared reference is a weekday-hour profile, the
+top candidate held `level_skill` 0.001 against that profile and
+`drift_robustness` exactly 1.000 against the climatology built inside the
+metric. The dataset is four and a half months long, so an hour-of-year
+climatology has almost no year to key on; beating it is easy, retaining that is
+easy, and the maintainability axis paid for both.
+
+The metric now takes `ref_fn` and uses the bench's own reference when the caller
+has one. Script 11 was not passing it and was silently relying on the fallback,
+which is how the reservoir bench acquired the same defect without anyone
+choosing it.
+
+### 37.3 Measured on the published reservoir bench
+
+Regenerating `bench.json` from the fixed code, against the payload it replaced:
+
+    simulation half, 416 candidates
+
+                              NaN before   NaN after   newly measured
+    drift_robustness             193           0            193
+    input_loss_robustness        161           0            161
+
+    every one of the 193 new values is exactly 0.0000
+    every one of the 161 new values is exactly 0.0000
+
+Not approximately. The distribution of newly-measured values has min, median and
+max all 0.0 on both metrics. Forty-six per cent of the field was abstaining from
+a maintainability metric whose honest answer was the worst score available.
+
+Accuracy was untouched -- `level_skill`, `shape_skill`, `tail_skill`,
+`dependency_surface`, `feature_attribution`, `structural_transparency` and
+`reproducibility` are identical for all 416 candidates, to the stored precision,
+which is the control this comparison needed.
+
+### 37.4 What it did to the reservoir ranking, and why that is the finding
+
+Replicating the dashboard's own `scoreAll` at default weights:
+
+    ranked candidates        255 before, 255 after
+    top ten                  identical, same order, same scores to 4 dp
+    of 255 commonly ranked   220 unmoved, 35 moved
+    largest move             RandomForest . final_temp_res_met . ma336 . right
+                             238 -> 251
+
+Every mover sits below rank 216. The explanation is that the two gates overlap
+almost completely:
+
+    newly measured on drift_robustness          193
+      already excluded by the accuracy floor    161
+      reaching the ranking                       32
+
+    newly measured on input_loss_robustness     161
+      reaching the ranking                        0
+
+On this bench the accuracy floor was already catching the models the abstention
+bug rewarded. That is luck, not design -- the floor asks "is it better than the
+reference?" and the metric asks "does it stay that way?", and nothing guarantees
+the answers coincide. On the appliances bench, where the floor is much lower
+relative to the field, they do not, and that is where the finding bites.
+
+The useful form of this result is not "H1 did not matter". It is that a defect
+can be real, large and measurable in the payload while leaving the headline
+unchanged, and the only way to know which you have is to regenerate and diff.
+
+## 38. The sensor-burden axis was counting columns (2026-12-14)
+
+Review finding H2: `dependency_surface` charges every moving-average variant
+double, so `with_badge+ma24r` is billed ten sensors for five. The finding names
+two causes. There were three, and fixing either of the named two alone would
+have changed nothing.
+
+### 38.1 The registry was describing a protocol the plugin does not satisfy
+
+`distinct_sensors` was declared `kind: "model"`, which in this package means
+`f(model, X, y, ref, **params)`. It has never seen a model -- it takes a list of
+column names. Nothing could call it generically, and nothing did: the runner's
+`_custom_metrics` skips every `builtin:` plugin, and `score_candidate`
+substituted `len(cols)` instead.
+
+All three shipped manifests declare `builtin:distinct_sensors`. None of them
+ever ran it. A calling convention that nothing honours is a comment.
+
+The fix is a fifth kind, `features`, taking `f(feature_names, **params)`, and a
+resolver that finds and calls them. Third-party plugins get the same door.
+
+### 38.2 The fold was aimed at a name nothing carries
+
+`distinct_sensors` stripped a bare `_ma`, `_sin` or `_cos` suffix.
+`transforms.add_moving_averages` has written `_ma{window}{align[0]}` --
+`_ma24r`, `_ma168r` -- for as long as it has existed. Wired up exactly as it
+was, the metric would still have folded nothing on any bench in this repository.
+
+Two pieces of code formatted that tag separately, a few lines apart, and agreed
+by inspection. `transforms.ma_tag` is now the one definition and
+`strip_engineered` is its declared inverse.
+
+### 38.3 There was no record of what came from where
+
+`expand` knows precisely which column it computed from which sensor, and threw
+it away. It now records `feature_origins` on the frame it returns, and the
+runner passes that map to any `features` metric that asks for it by name.
+
+Inspecting the signature beats catching `TypeError`, which cannot tell a wrong
+call from a plugin raising one of its own.
+
+### 38.4 A record and a naming convention are not the same kind of evidence
+
+Passing `origins` -- *even an empty map* -- switches the name rule off entirely.
+`origins=None` means no record exists, and only then is the convention inverted.
+
+This is the one decision in the fix that is not forced. A site may genuinely own
+a sensor called `pump_ma12r`; folding it into a `pump` that does not exist
+invents a saving on the axis an operator reads as money. Where a record exists
+it is authoritative, because it is a fact about what this code did. Where none
+exists the naming rule is a guess, clearly labelled as one, and it is the path
+every feature list predating `expand` takes -- the reservoir pipeline included.
+
+An earlier draft fell back to the name rule for any column absent from the map,
+which made the map advisory rather than authoritative and made the two paths
+indistinguishable in a test. That is the bug this subsection exists to prevent
+recurring.
+
+### 38.5 Measured
+
+    building, with_badge+ma24r      10 -> 5     (the reviewer's example)
+    building, all+ma*               14 -> 7
+    building, weather_only+ma*       6 -> 3
+    building, weather_schedule+ma*   8 -> 4
+    appliances, indoor_decoys+ma*   52 -> 26
+    appliances, indoor_only+ma*     36 -> 18
+    appliances, indoor_weather+ma*  48 -> 24
+    appliances, weather_only+ma*    12 -> 6
+
+Eight of twelve feature sets change on each example bench; the four unsmoothed
+sets are unaffected, as they should be.
+
+The reservoir and forecast halves do not move at all: 0 of 416 simulation
+candidates and 0 of 55 forecast candidates change, because no reservoir column
+name matches the fold. That is what made it safe to land this fix while a
+regeneration of the reservoir half was running.
+
+`dependency_surface` is the only metric in this project normalised against the
+pool rather than against a native [0,1] scale, so halving it does not halve a
+score -- it rescales every candidate's burden. The ranking consequences are
+therefore not proportional to the change in the count, and are recorded with the
+example benches rather than here.
+
+### 38.6 The whitelist that lived in three places
+
+Adding `features` broke `tests/test_manifests.py` and
+`framework/verify_examples.py`, which each carried their own copy of the valid-
+kind tuple. The resolver had the third. A list of valid values kept in three
+places is a list of valid values in none; it is now `registry.METRIC_KINDS` and
+all three read it.
+
+This was not in the review. It is the kind of defect a review finds only by
+accident, and the kind a fix finds immediately.
+## 39. The runner never built a Rashomon set (2026-12-14)
+
+Review finding C1, and the most embarrassing of the set: the object this
+project is named after was not being constructed.
+
+`cli.py` did not import `rashomon.sets`. The runner fitted every candidate,
+ranked every candidate, and shipped `evaluation.acceptance` straight to the
+export payload and the page header, where it rendered as a requirement that had
+been applied. It had not been applied to anything.
+
+On the shipped appliances manifest no candidate came within reach of the
+declared 4,900 Wh^2 -- the best was about 8,300 -- and all 132 were ranked
+anyway, beneath a header announcing the threshold every one of them missed. A
+number displayed beside a leaderboard it does not filter is worse than an absent
+one, because the reader has no way to tell which it is.
+
+### 39.1 Two Rashomon sets, and this project uses the second
+
+    rashomon_set     R = { f : L(f) <= L(f_hat) + eps }     anchored to the pool
+    acceptance_set   R = { f : L(f) <= acceptance }         anchored to the domain
+
+The first is the statistical object from Semenova, Rudin and Parr, and it is
+what `sets.rashomon_set` has always computed. The second is the operational one
+this project's own module docstring argues for -- *every model that meets the
+requirement* -- and it is the form a manifest actually declares. The runner had
+neither.
+
+The distinction matters most when the pool is bad. A tolerance anchored to the
+best model always returns a non-empty set, however poor the best model is; a
+tolerance anchored to the domain can return nothing, and *nothing* is the
+correct and useful answer on the appliances bench.
+
+### 39.2 An empty set is reported, not enforced
+
+Three cases, and the third carries the design decision:
+
+* nothing declared -- no gate, the report says so, the full field is ranked.
+* some candidates meet it -- they are the Rashomon set, and `|R(F)|/|F|` goes
+  in the report. That ratio is the quantity the entire selection argument turns
+  on and the general runner had never once computed it.
+* NONE meets it -- reported as an empty set, loudly, and *nothing is marked
+  ineligible*. Excluding all 132 rows would leave the caller an empty table,
+  which reads as a broken page rather than as the finding it is. The honest
+  answer is "no model here meets the stated requirement, so the selection
+  question does not arise -- and here is the field anyway, clearly labelled".
+
+A candidate whose loss was never measured stays in. A measurement not taken is
+not evidence of failure; the accuracy floor follows the same rule for the same
+reason.
+
+### 39.3 The gate exists twice, deliberately
+
+The page re-ranks on every slider move and computes its own eligibility. A gate
+applied only in Python is undone by the first drag of a weight, and Guntersville's
+`bench.json` carries no `overall_score` for the page to fall back on. So
+`20-ranking.js` applies the same threshold, and honours the exporter's
+`applied` flag rather than re-deciding the empty case -- two places making the
+same call from one recorded decision, rather than two places deciding.
+
+### 39.4 Lowering the building example's bar was a judgement
+
+The building manifest declared `acceptance: 64.0` -- an 8 kW RMSE -- set when
+the synthetic load was fully explained by weather and a fixed weekly schedule.
+It is not any more: actual headcount now departs from the published schedule day
+by day, and nothing but the door badge measures that departure.
+
+Measured over the bench's 132 candidates, 64.0 admits six, and all six carry
+`badge_count`. Switching the gate on at that level would hand the bench to the
+trap model by arithmetic alone and leave the three axes nothing to decide --
+the precise opposite of what the example exists to demonstrate.
+
+It is now 100.0: a 10 kW RMSE, about 9% of the 111 kW mean load, and the
+smallest round value the best badge-free candidate clears
+(`weather_schedule / HistGradientBoosting`, 78.3 kW^2 = 8.85 kW RMSE). It still
+rejects 112 of 132 and still rejects the whole `weather_only` family outright,
+whose best is 501 kW^2 -- a 22 kW RMSE. The bar does work rather than waving
+everything through.
+
+This is the one change in the review response that moves a number because of
+what it would otherwise have shown, and it is worth being explicit about the
+reasoning. The threshold is an operating tolerance and the right way to set one
+is from the domain, not the leaderboard. What changed in the domain is real and
+stated in the generator: the schedule stopped being the whole story. A tolerance
+that no honest answer can clear is not a tolerance, it is a filter for one
+sensor -- and on a bench built to show that the cheapest adequate model wins,
+that filter would have been the finding.
+
+## 40. What the R originals assume about the machine they run on (2026-12-15)
+
+Two properties of `R_original/` that a reader reproducing the study will hit
+immediately, and that the port silently fixed without ever writing down.
+
+**Three mutually incompatible working directories.** Each script begins by
+`setwd`-ing somewhere under the author's home:
+
+| script | `setwd` |
+|---|---|
+| `GuntersvilleReconstruction.R` | `~/Thesis/GuntersvilleReconstruction/inputs` |
+| `GuntersvillePrediction.R` | `~/GuntersvillePrediction/inputs` |
+| `ReconstructionValidation.R` | `~/GuntersvilleReconstruction/Validation/inputs` |
+
+These cannot all be satisfied by one checkout. `GuntersvilleReconstruction`
+appears both under `~/Thesis/` and directly under `~/`, so the reconstruction
+and its own validation script expect the same directory name in two different
+parents. Whatever layout the work was actually done in, it is not the one the
+three scripts describe between them, and nothing in the repository records
+which was real.
+
+The port takes its root from `RASHOMON_DATA_ROOT` in the environment, read
+once in `guntersville.config`, with the data kept outside the repository
+entirely. That is not a better path; it is a path the reader can set.
+
+**A constant tuned to one dataset, with the tuning admitted in the comment.**
+`GuntersvilleReconstruction.R:216`:
+
+```r
+num_var <- ncol(train_sim)-3 # maximum value without errors in any resamples
+```
+
+`num_var` caps the number of predictors offered to the search. The value is
+`ncol - 3`, and the comment says plainly what it is: the largest number that
+did not error on *these* resamples. It is not a modelling choice derived from
+the problem -- it is the point at which a particular dataset stopped throwing,
+recorded as though it were a parameter.
+
+On data with a different column count or different collinearity it is either
+too permissive (the errors return) or too strict (predictors are withheld for
+no reason), and in both cases silently.
+
+The port has no counterpart, because it does not sweep `nvmax` at all. Where
+the original asked `leaps` for the best subset of each size up to a number
+that happened not to crash, the port enumerates NAMED feature sets -- declared
+in the manifest, or produced by `guntersville.autosearch.greedy_feature_search`
+with an explicit `max_features` -- and fits one model per (feature set,
+family). The subset is a thing with a name that appears on the bench rather
+than an index into a sweep, which is what lets a candidate's inputs be
+reported at all. `greedy_feature_search` is explicitly "deliberately greedy
+and cheap... not to solve subset selection optimally", so this is a change of
+method and not merely of bookkeeping.
+
+Neither of these is a defect in the original's *results*. They are defects in
+its reproducibility, which is a different property and the one a port exists
+to supply.
+
+## 41. The manifest's forecast half had nobody to answer it (2026-12-15)
+
+Review finding M7. `framework/examples/guntersville.yaml` has declared
+
+    forecast:
+      inputs:
+        source: adapter
+
+since the first commit that carried a forecast block. That line tells
+`cli.run_forecast` to call `forecast_frame()` on the datasource. No adapter
+had such a method. The runner printed a line saying so and returned, and the
+forecast half of the shipped reservoir manifest scored **0 of 24 candidates**
+-- twelve learner cards against two architectures -- for the life of the file.
+
+Nothing failed, and that is the part worth keeping. The manifest parsed. The
+schema validated it. `verify_examples.py` reported that all three examples
+held together. The forecast block ran no candidates and said so in one line
+among many. A check that passes tells you only about what it checks, and
+nothing here checked that a declared branch had anyone to answer it.
+
+### 41.1 The method was absent from the contract, not just the adapter
+
+`forecast_frame` was read by the runner and declared nowhere. It was not in
+`rashomon.protocols.DataSource`, so an adapter author reading the protocol to
+find out what they had to implement would not have learned that this method
+exists, and a conforming adapter was one the runner could not use for the
+forecast half.
+
+That is why this survived: it was not an adapter forgetting a method, it was
+a method with no contract. The protocol now declares it, marked OPTIONAL --
+only a record with a forecast archive can answer it -- with the column
+specification the runner relies on.
+
+### 41.2 What makes it a forecast frame rather than the record reindexed
+
+The frame is one row per `(analysis_time, lead_hour)`, and the distinction
+that matters is in the features:
+
+    TA, TD, RW     the GFS FORECAST at that lead, carrying the forecast's
+                   own error, which grows with lead
+    TW             the gage observation that verifies the row
+    anchor_obs     the gage reading at the ORIGIN -- known at issue time
+
+Training on this is bias-correcting real issued forecasts. Substituting the
+observation record reindexed onto the same `(origin, lead)` grid would be
+easy to do, would run without complaint, and would measure a different and
+much easier problem. That is the whole reason `inputs.source` is a manifest
+decision rather than an implementation detail.
+
+### 41.3 Three further defects found on the way to making it run
+
+None of these was the review's finding. Each was in the path between the
+manifest and the first scored row, and each is probed in
+`tests/test_adapter_forecast_contract.py` rather than merely described.
+
+**`describe()` returned the literal `synthetic: False`.** That is a claim
+about the CONTENTS of four configured paths, and the adapter never looks at
+them. A plausible stand-in written to the same filenames loads identically,
+and every run on it would have been published as the TVA gage record. The
+value is now whatever the caller declared -- `None` when nobody did -- and
+`describe()` publishes a SHA-256 per file beside it. A digest cannot prove a
+record is genuine; nothing can. It makes two runs comparable and makes a
+substitution visible afterwards, which is the difference between a claim and
+a checkable claim. Four files, 27 MB, 0.03 s.
+
+**`adapter_params: {root: data/}` was passed, stored and ignored.** The
+comment beside the parameter promised that a caller passing a root the
+adapter could not honour would be told so, because "being told so is
+better than being quietly ignored". Nothing told anyone. The value was assigned to `self.root` and never read
+again -- `describe()` did not even report it, so it was not recorded for
+provenance either. There is no per-instance root to honour: every path comes
+from `guntersville.config`, which reads `RASHOMON_DATA_ROOT` once at import.
+An unhonourable root is now fatal, with a message naming both paths. A root
+that silently does nothing is how an analysis ends up reading a record
+nobody chose.
+
+**`cli.run_forecast` never passed `score_columns` to `backtest`.** Each
+architecture was therefore scored on the rows it personally could use, so a
+candidate requiring less of the record bought an easier evaluation set.
+`backtest`'s own docstring records what that costs: on the reservoir bench
+the recursive family scored 9% more rows than the anchored one, those rows
+were easier, and restricting it to the common set moved its RMSE from 1.555
+to 1.594 while every anchored model stayed where it was. Scripts 15 and 16
+pass the argument. The runner every manifest goes through did not -- so the
+framework's own path carried the defect its own docstring exists to warn
+about.
+
+It moves no shipped number. In both example manifests every architecture
+already declares the same `needs_columns`, so the union equals each. It
+decides what happens to the next manifest that mixes two that do not, which
+is the only moment the defect was ever visible and the moment nobody would
+have been watching.
+
+### 41.4 What the reversion control showed
+
+Ten mechanisms, each undoing one part of the fix, each run against the full
+suite. All ten failed a distinct and non-empty set of probes, and the tree
+restored clean. Two are worth recording.
+
+Removing `forecast_frame` from the adapter and removing it from the protocol
+fail different tests, which is the point: the first is a missing
+implementation and the second a missing contract, and before this work both
+were true at once.
+
+The manifest mechanism -- putting `root: data/` back -- is blunter than the
+others. It trips its own dedicated probe, but it also fails two parametrised
+manifest tests, because an unhonourable root is now fatal and the manifest
+no longer constructs at all. The probe is real; it is simply less precise
+about what it proves than the other nine.
+
+## 42. A recursive forecast that started three hours after it was issued (2026-12-15)
+
+Review finding C2. `roll_within_origin` seeded each trajectory from the first
+issued row's OBSERVED target. `RW` is a deaccumulated flux and undefined at
+lead 0, so every lead-0 row is dropped by the forcing `dropna`, and the
+smallest surviving lead on the real archive is 3. The seed was therefore the
+truth three hours AFTER the forecast was issued. No forecaster holds it, so a
+score built on it is not a forecast score.
+
+The review measured it directly: adding +5 degC to the lead-3 observation
+alone moved autoregressive forecasts by up to 3.3 degC, while persistence did
+not move at all. Lead-3 RMSE was 0.078 with the leak and 0.282 seeded
+correctly.
+
+The seed now prefers `anchor_obs`, the observation at the origin's own
+`analysis_time`. That column already existed, was already built by both frame
+builders, and was already what `Anchored`, `OriginAnchored`,
+`DampedPersistence` and `Persistence` took their anchor from. The two
+recursive architectures were the only ones that never asked for it, and the
+only ones needing a seed at all. The lead-0 fallback is kept but restricted to
+lead 0, where the target genuinely IS the observation at the origin.
+Elsewhere the recursion now refuses rather than guessing, and `backtest` drops
+and COUNTS that origin exactly as it does for any other architecture needing
+an anchor.
+
+Fixed at the root rather than by passing `initial=` from `backtest`. The bias
+corrector also predicts recursively, over a window spanning many origins,
+where one scalar seed cannot serve.
+
+### 42.1 What the correction cost
+
+Sixty origins, identical settings on both sides: 25 of 55 candidates move at
+lead 3, and every one of them is recursive. Nothing else shifts, which is the
+shape the change should have. `rows_verified` is unchanged at 0.9922, so
+declaring the anchor cost no coverage.
+
+The full re-score agrees. 23 of 55 candidates move; across all 25 scored
+fields not a single non-recursive candidate changes by any amount. Neither
+leader changes: Huber/autoregressive still leads selection, 0.39140 ->
+0.39244, and `DampedPersistence` still leads the hold-out at 0.33280,
+unmoved. The honest seed costs the leader a little at lead 3 -- RMSE 0.1304
+-> 0.1477 -- and buys it back beyond lead 24.
+
+### 42.2 Why the leakage probe could not see it
+
+The permutation probe shuffles the target, which destroys the ordering that
+makes a look-ahead leak a leak. `test_leakage.py` already carried a test
+named `test_the_probe_is_blind_to_lookahead_and_that_is_expected`, naming
+this exact blind spot. The four regression tests go directly beneath it, and
+were verified to fail against the old code: the anchor says 10 and the old
+trace came back `[99, 99, 99]`.
+
+A probe that documents what it cannot see is worth more than one that does
+not, but only if something else eventually looks there.
+
+### 42.3 The candidate pool is pinned, not timed
+
+Found while re-scoring. The same script on the same data returned 43
+candidates one morning and 55 another, because the pool depended on which
+optional learners imported. Axis scores are min-max normalised against the
+pool in contention, so a pool that varies silently rescales every candidate
+it keeps -- the published numbers were partly a property of the machine that
+produced them.
+
+With the pool pinned, the re-run matches the earlier full-configuration run
+on every one of 55 candidates x 4 scored fields, bit for bit, on a different
+day under a different load: 5 h 26 m against 5 h 13 m.
+
+## 43. Verdicts that were over-confident, and a leader crowned on its own evidence (2026-12-15)
+
+Review finding C5, in four parts.
+
+**The leader was chosen on the window the verdicts are measured on.** `cli.py`,
+script 16 and script 19 all picked the leader by hold-out score and then
+tested every candidate against it on those same hold-out rows. That is
+selection and inference on one sample: the winner of a noisy maximum is
+biased upward by construction, so every gap to it is overstated and genuine
+ties get called apart. On a null of thirty equally good candidates it ran at
+**36% false "distinguishable" against a nominal 5%**; pre-specifying the
+leader gives **7%**. It also contradicted the manifest's own declared
+protocol, `ranked_on: select, reported_on: test`, and the README's promise
+that the test partition is "reported from, never selected on". Script 16
+screened its top N on the hold-out too, which is the same peek one step
+earlier. Script 19 now refuses rather than falling back when no select trace
+exists; a silent fallback would restore exactly this bug.
+
+**By RMSE, not by clipped skill.** `level_skill` is clipped at zero, so a
+bench beaten outright by its own reference had every candidate at 0 and
+`idxmax` returned row one -- a leader chosen by table order. A raw error has
+no floor to collapse onto.
+
+**The block length, and a departure from the prescribed fix.** The review
+proposed giving the forecast half the hourly half's floor of 10. Swept
+against the null that floor is inert -- 10.0% at floors 1, 2, 3 and 5, and
+10.6% at 10 -- so it is not what was broken. The defect was the LAG-1 block
+estimator, `-1/log|a1|`, which is right only if the series decays like an
+AR(1); the difference of two error series has a slower tail, so the block
+came out SHORTER than the correlation it had to span and the resampling
+destroyed the dependence a block bootstrap exists to preserve. The forecast
+half ran at a block of 2.5 against a correlation time of 5.1. Replacing
+lag-1 with Geyer's integrated autocorrelation time takes it from **48% to
+10%** on its own.
+
+The floor is not harmless either, which is why it was not simply added for
+safety. Applied to ROW-level resampling it spans ten consecutive leads of one
+issue and quietly repairs the naive row-wise framing that
+`leader_verdicts_by_origin` exists to be contrasted against.
+
+### 43.1 What is still not right
+
+These intervals do not hit 5%. They run at about **10% on 4,000 paired
+hours**, against 10-13% and 42-48% before. The residual is a small-sample
+property of the block bootstrap rather than a second defect, and it is
+recorded here rather than rounded away: a 95% interval that behaves like a
+90% one is still over-confident, and anyone reading a "tied" verdict off
+this bench should know by how much.
+
+## 44. Three reservoir paths that ranked on the block they reported (2026-12-15)
+
+Review finding C6. `framework.evaluate_candidates` wrote the TEST MSE into the
+`loss` column -- the one `rashomon_set`, `pareto_front`, `rashomon_curve` and
+`apply_goals` all read. Rashomon membership, the moving-average window, the
+feature set and the final ranking were every one of them decided on the block
+the winner was then reported on. The sparsity curve, the missing-input
+robustness ratio, the uncertainty report and the Shapley attribution were
+measured there too, and three of those are ranking weights.
+
+Script 03 did the same in its own code; 04, 06 and 07 read its table and
+labelled select numbers as test; script 10 had no select block at all, fitting
+on everything before `TEST_START` and ranking all 400-odd candidates on the
+test rows. None of them embargoed the centred moving average, so the end of
+each partition was built partly from the far side of its boundary. Meanwhile
+`autosearch.py` printed "test block never used for any choice".
+
+`loss` is now the select loss everywhere, characterisation is measured on
+select, and the test block enters exactly once as `holdout_mse`. Each
+partition's trailing edge is embargoed, sized per transformation by
+`transforms.embargo_hours` -- the width measured with a step function, plus
+`INTERP_MAXGAP`, because `na_approx` interpolates bidirectionally. Leading
+edges are untouched: looking back into the previous partition is what a
+deployed model does. Gates are on the partitions that BUILD a candidate,
+never on the one that reports it.
+
+### 44.1 What honest selection cost
+
+On the 256-candidate assimilation sweep the Rashomon set goes from 160 to 166
+of 256, the recommended model from `GPR-linear|final_temp|ma72|center` to
+`SVR-linear|final_temp_met|ma72|right`, and the reported test RMSE from
+**0.7251 to 0.7803 degC**.
+
+That 0.055 degC is the price, and it is exactly what ranking on the test
+block was concealing -- the best candidate on test scores 0.7259. The
+winner's whole select-to-test rise is +0.393, but the median rise across the
+field is +0.292, so only **+0.101 is the winner's curse**; reporting the
+whole rise as bias would overstate it nearly fourfold, the error script 11
+already documents for the forecast bench. Both the framework and script 03
+now print that decomposition after the choice, where it cannot influence it.
+
+The three standard goals used to pick the same model and now pick three
+different ones. `loss` carries 25-70% of the weight in every goal, and the
+test-set argmin was far enough ahead on that axis to dominate the others:
+goal-directed selection could not function while the accuracy axis was
+measured on the block that chose the winner.
+
+### 44.2 The probe had to be a different shape
+
+Permutation cannot see this. Shuffling the target leaves the leak in place,
+because the leak is not in the data but in WHICH NUMBER the code ranked on.
+So `test_leakage.py` asks directly: run the same search twice against two
+DIFFERENT test blocks and require every column that decides anything to come
+out bit-identical. Reinstating the old code fails both new probes, and a
+control asserts the two reported columns DO move -- without which the probe
+would pass on an empty frame.
+
+### 44.3 Two results of section 11 did not survive re-measurement
+
+The parsimony headline -- ten depth temperatures beating the 23-variable
+expert selection, 0.725 to 0.765 -- was an artefact of ranking on test. On
+select the expert set wins by 0.096, and on the hold-out they tie to three
+decimals. GPR is no longer the Pareto sweet spot either: PCR is simpler AND
+better on select on both feature sets, and GPR won only where it was not
+judged.
+
+What survives: the depth string is necessary, and the reservoir variables buy
+nothing. One result strengthened -- specification burden used to leave the
+ranking unchanged and now separates a 29,518-value SVR from a 15-value GP,
+which is a better argument for the axis than one that never moves.
+
+### 44.4 Two bugs found on the way
+
+`rashomon_curve` raised `KeyError: nan` the first time the sweep ranked on
+select: SVR has no hat matrix, so `effective_dof` is NaN, and at epsilon zero
+the admitted set was that model alone -- `idxmin` on an all-NA column returns
+NaN. It stayed hidden while the best candidate happened to be a Gaussian
+process. `tests/test_sets.py` is new: `sets.py`, the namesake of the project,
+had no tests at all.
+
+Script 07 died on import against `availability` functions that had moved onto
+`DataInventory` (finding M3), and was fixed because it blocked verifying this
+change in that file.
+
+## 45. The building example's trap model won the bench built to reject it (2026-12-15)
+
+Review finding C4, and the most embarrassing kind of defect in a teaching
+example: the thing it exists to demonstrate did not happen, and its prose
+asserted that it did.
+
+The example ships `badge_count`, a door-badge reader that is genuinely
+informative and then stops meaning what it meant. The point is to show what a
+leaderboard cannot: that the most accurate model is sometimes the wrong one.
+Two things have to hold for that to be worth anything, and neither did.
+
+**The sensor has to add something.** It was `180 * occupied + noise` -- a
+noisy copy of a column sitting in the same feature set. The two sets the
+example means to separate were separated by nothing, and the measured
+accuracy gap, 0.318 against 0.315, was noise read as a result.
+
+**The break has to fall where the ranking looks.** `drift_robustness` is
+measured on the window the ranking reads, which is `select`. The break was at
+2023-10-01, inside the HELD-OUT window, so every ranked row saw an intact
+sensor. Ranked drift came out identical to five decimals -- 0.99655 for both
+`with_badge` and `weather_schedule` -- and `ExtraTrees - with_badge` won 132
+candidates outright, its error doubling on hold-out (5.61 against 2.87 kW
+RMSE for the second-ranked `ExtraTrees - weather_schedule`).
+
+Neither defect is visible from reading the example's prose, which asserted
+both properties confidently. Both are visible from measuring, so
+`tests/test_building_example.py` measures them.
+
+The docstring table in `framework/examples/building/sources.py` matched the
+run only as hold-out family means, while the ranking reads selection -- so
+its overall scores and its winner did not reproduce. It is restated from an
+actual run, and section 39.4 records the one threshold that moved as a
+judgement call rather than a correction.
+
+## 46. Settings the manifest declared and nothing read (2026-12-15)
+
+Review finding H3. Eight manifest controls were parsed, carried, sometimes
+reported, and never acted on:
+
+    metric `weight:`        parsed onto MetricSpec, read by nothing
+    builtin `params:`       never reached a call
+    `common_rows`           reported in the payload, enforced nowhere
+    `valid_range`           parsed onto the Manifest, passed nowhere
+    `gap_policy`            two values offered, one implemented
+    `bootstrap.unit`        three values offered, one implemented
+    top-level `reference:`  a `builtin:` prefix silently became climatology
+    window order            compared as STRINGS
+
+Inert configuration is worse than absent configuration, because it looks like
+a control that has been used. A reader who sets `weight: 2.0` on
+`peak_window_skill` and sees the run finish has every reason to believe the
+weight applied; nothing in the output says otherwise, and the number it would
+have changed is not printed either.
+
+One of these is sharper than the rest. `builtin` metric `params:` did not
+merely go unread -- they had never matched a signature, so routing them
+through unchanged would have raised a `TypeError` on all three shipped
+examples. The configuration was not just ignored; it had never been capable
+of working, which is only possible if nobody had ever tried it.
+
+`shape_skill window_hours: 24` ran as 168 rows. `gap_policy` and
+`bootstrap.unit` each advertised choices that resolved to one implementation.
+And window order compared ISO date strings, which happens to sort correctly
+and happens to be the reason nobody noticed.
+
+Every mechanism is probed separately in `tests/test_inert_settings.py`,
+because they share a finding and nothing else.
+
+## 47. Three scores for quantities nobody had measured (2026-12-15)
+
+Review findings H4, H5 and H7. One disease: a value that could not be
+measured was given one anyway, and the axis normalisation then treated the
+invention as evidence. This is finding H1 in different clothes, and it is
+worth recording that it recurred three more times after H1 was fixed.
+
+### 47.1 Interval calibration saturated, and rewarded the useless band
+
+`interval_calibration` scored coverage at a SINGLE nominal level, and
+coverage at one level cannot see past the point where a band covers
+everything. A band twice too wide and a band a thousand times too wide both
+cover 100% of the window, so both scored **0.947** -- because the entire
+over-wide failure mode had to fit in the 0.05 of coverage lying above a
+nominal of 0.95. Every over-wide band, however absurd, landed in the top 5%
+of the scale, and one 1000x too wide beat a band 20% too narrow at 0.929.
+The band that is useless outranked the band that is merely wrong.
+
+A band honest at 95% is also honest at 50% and at 10%, and an over-wide one
+fails those at once: a band twice too wide covers 20% of the window at a
+nominal 10%. The score is now the mean absolute distance between the coverage
+curve and the diagonal over nineteen levels. The question did not change; it
+is asked where the answer is still informative.
+
+`include_noise` now defaults True for the same reason. A 95% band is a claim
+about where the next OBSERVATION falls, and only the predictive band makes
+it; the latent band describes the mean function, is narrow by construction
+with a few thousand training rows, and was never meant to contain
+observations.
+
+### 47.2 Not knowing outranked knowing
+
+`structural_transparency` substituted a thrift of 0.5 when effective degrees
+of freedom were unavailable. The substitution was worth more than any thrift
+a real model could earn, so **every SVR-linear scored 0.80 against an OLS
+fit's 0.60** -- the model that could not report its complexity beat the model
+that could, on an axis measuring how legible a model is.
+
+Two smaller errors sat beside it. The linear GP's effective dof omitted the
+intercept, crediting it with spending one parameter fewer than the OLS it
+converges to. And it read the DECLARED `var`, which may be the string `"ml"`,
+instead of the fitted `var_`, so a maximum-likelihood GP crashed the card
+outright.
+
+### 47.3 The uncertainty that was the whole argument
+
+`predict_with_missing` integrates a missing input out of a dot-product GP in
+closed form, and the interval it returns IS the operational argument for the
+linear kernel: the model is supposed to say it knows less. Measured against
+Monte Carlo over `p(x_m | x_o)`, the reported sd was out by up to **80%** --
+too narrow by a factor of five marginalising over the prior, too wide by half
+marginalising conditionally.
+
+Three errors, all in the variance; the mean was always right.
+
+  1. the input-loss term was multiplied by `amplitude_`. The GP's latent
+     variance and noise are expressed per unit of prior amplitude;
+     `w' Cov[x_m|x_o] w` is not, because `w` already maps standardised x to
+     standardised y. Harmless while amplitude was pinned at 1, a silent
+     shrinkage once it was fitted.
+  2. the conditional branch corrected the MEAN to `E[x_m|x_o]` and then
+     computed the variance with the missing columns still at zero -- one
+     call reporting a prediction at one point and its uncertainty at another.
+  3. `E[v(x)]` was taken as `v(E[x])`. The latent variance is a quadratic
+     form, so marginalising owes a `trace(M_mm Cov)` term that evaluating at
+     any single point cannot produce. It was absent.
+
+No published score moves, because `input_loss_robustness` takes the mean and
+discards the sd. That is exactly why it survived: the only consumer looked at
+the one part that was right.
+
+## 48. Two R-parity defects, both in the compatibility layer (2026-12-15)
+
+Review findings H6 and H8. Both sit in the modules whose entire purpose is to
+not diverge from R, which is the only place a parity defect can hide
+indefinitely -- nothing downstream is watching a layer that exists to be
+invisible.
+
+### 48.1 `na_approx` refilled the gaps `maxgap` exists to keep
+
+zoo builds the FULLY filled series -- interpolated and rule-extrapolated --
+and then masks back to NA every run of the ORIGINAL longer than `maxgap`.
+The port did it the other way round: it applied the maxgap mask and then ran
+`ffill().bfill()`, beneath a comment asserting that `rule=2` "only extends
+the ends". It does not; it fills every remaining NA, so it refilled the long
+interior runs the mask had just protected, holding the last observed value
+flat.
+
+On this project's own record that combination is `load_depth_temps`, which
+NaNs the hand-identified bad-sensor windows and then calls exactly it.
+Measured: every depth column came back with **ZERO NaN and flat runs up to
+600 rows**. A three-week sensor outage was delivered as a constant
+temperature that no downstream coverage check could distinguish from a
+reading.
+
+Expectations are verbatim from zoo 1.8.15, and
+`test_the_baked_table_still_matches_real_zoo` regenerates them wherever
+Rscript is installed, so the table cannot drift from the library it claims
+to copy.
+
+### 48.2 kernlab stops scaling EVERYTHING when one column is constant
+
+The port read kernlab's rule as "skip the column you cannot scale", which is
+the reasonable reading. The library does something else:
+
+    if (any(co <- !sapply(x[, scaled, drop = FALSE], var))) {
+        warning(... "constant. Cannot scale data.")
+        scale <- rep(FALSE, ncol(x))
+    }
+
+`rep(FALSE, ncol(x))` is every column -- and y with them. So the GP loses its
+intercept and the SVR's epsilon and C act on raw degC rather than standard
+deviations.
+
+On the synthetic data the spill columns are all zero within the training
+window, so **5 of 8 feature sets differed from R**: GP test RMSE off by up to
+0.25 degC, SVM by up to 1.0 degC, partly through a different effective C.
+
+This is pinned twice on purpose. `test_constant_columns.py` holds the
+BEHAVIOUR the rule implies; `test_kernlab_parity.py` holds the NUMBERS
+kernlab 0.9.33 actually produced under R 4.6.2, so the rule cannot be
+re-read later without the arithmetic noticing. kernlab is not a test
+dependency, so the fitted values are baked in from a generated design.
+
+## 49. A fresh clone, a documented date format, and six broken scripts (2026-12-15)
+
+Review findings M1, M2 and M3. Nothing here changes a result. All three are
+defects in whether anyone else can run this at all, which is the property a
+port exists to supply.
+
+### 49.1 `SystemExit` is not an `Exception`, and two guards depended on it being one
+
+The adapters announce absent data by raising `SystemExit`, deliberately, so
+the CLI stops with a sentence a reader can act on rather than a traceback
+ending in a CSV filename they have never heard of. But `SystemExit` derives
+from `BaseException` precisely so that `except Exception` cannot swallow a
+process exit.
+
+So `conftest.has_data`, written to make the data-gated tests skip, let the
+exit sail through and a fresh clone opened with three red tests. And
+`verify_examples.py`, whose SKIP branch names `guntersville-taildeck` as
+optional, died on the FIRST example and never reached the two that do run --
+while printing a message recommending that they be run.
+
+The third part of M1 was a test that could not fail:
+`test_apply_embargo_takes_from_the_earlier_side` compared an expression with
+itself. Rather than fix the line,
+`test_no_assertion_compares_an_expression_with_itself` now checks the whole
+suite for the shape.
+
+### 49.2 A CSV built to the documentation loaded zero rows
+
+`docs/DATA.md` gave the format as `M/D/YYYY H:MM`. `rcompat.mdy_hm` parsed
+`%m/%d/%y %H:%M` -- a two-digit year -- with `errors="coerce"`. A file built
+to the page therefore coerced EVERY row to `NaT`, the loaders dropped every
+unparseable row as designed, and the result was **0 of 7,907 rows, with no
+error and no warning**. The code was right about the record, which does carry
+a two-digit year. The page was wrong, and the silence made it expensive.
+
+The underlying problem is that `errors="coerce"` flattens two different
+things into one `NaT`: a format mismatch, which is always a mistake and is
+now reported, and a nonexistent local time -- the 02:00 hour on the
+spring-forward date -- which is deliberate, documented and relied on by the R
+scripts, and stays silent. Separating them is what makes the first reportable
+without breaking the second. On the four real files: 338,278 rows, 0 format
+failures, and 13 + 13 + 13 + 1 nonexistent local times.
+
+### 49.3 Six scripts, three classes of breakage
+
+Three of the review's six were already fixed when this was written (07's
+moved functions, `run_gfs_pass.ps1`'s renamed target, script 00's output
+path). The other three:
+
+  * `tune.py` imported `guntersville.models`, which has not existed since the
+    estimators moved into the framework package. Only a stale `.pyc` was left
+    behind, so it read as a live module; script 02 died at its first PCR fit.
+  * script 02 then reached its last line and exited 1 anyway, because nothing
+    creates `OUTPUT_DIR` on a checkout that has never run.
+  * `check_preprocess_parity.py` printed MISMATCH and exited 0, so nothing
+    calling it could tell parity from failure.
+  * script 18's template is a `.docx`, and `.gitignore` swallows `*.docx`, so
+    it was never committed and the script could not run for anyone. The
+    blanket rule now carries an exception for that one filename -- but the
+    template is someone else's document and is still not in the repository,
+    so the script also had to stop requiring it. It fills the sheet when the
+    template is there and emits the same answers as a plain document when it
+    is not. Un-ignoring a file nobody has does not make a script runnable.
+
+These are pinned by the CLASS of defect rather than the instance: every
+script's imports must resolve, every relative import in the package must
+point at a module that exists, and every script writing to `OUTPUT_DIR` must
+create it. That is what would have caught all three.
+
+## 50. Forecast mechanics: an uneven grid, skipped refits, and a design chosen from one month (2026-12-15)
+
+Review finding M4. Three defects of one shape -- a quantity the caller ASKED
+for that the code quietly delivered something else for, while still reporting
+the asked-for value back.
+
+`operational_origins` spaced origins by `t.hour % interval == 0`, a rule that
+restarts at every midnight. It is an even grid only when the interval divides
+24. A 7-hour cadence ran 0, 7, 14, 21, 0 -- a 3-hour gap once a day -- and
+every interval above 24 h collapsed to daily, so a 72-hour cadence was scored
+at 24.
+
+`backtest` chose refit origins by POSITION in the origins list, so a refit due
+at an origin that then dropped out did not happen at the next origin either;
+it happened at the next multiple. Where dropouts are periodic -- a forecast
+archive missing one cycle a day -- the refits stop entirely. Measured: **one
+fit covering all 164 remaining origins**, while the result still reported a
+four-origin cadence.
+
+Script 14 took `origins[:cap]` -- the EARLIEST cap origins -- so the design
+was chosen from the front of the record: **120 of 943 eligible, 29 days of
+one season against 235 days and eight months available.** This is the defect
+whose consequences are still being re-measured; see the note on the
+`comparison_set` docstring in `guntersville/forecast.py`.
+
+And one found on the way: `--synthetic`, the mode the script's own docstring
+offers for "checking the wiring", crashed for every anchored architecture,
+because the generated frame carried no `anchor_obs` column.
+
+## 51. What the two clock changes did to the record (2026-12-15)
+
+Review finding M5. Three defects, all around daylight saving, all silent.
+
+**The repeated autumn hour went the wrong way.** `rcompat.mdy_hm` is the port
+of `lubridate::mdy_hm` and exists so the parity scripts mean something. It
+passed `ambiguous=True` -- pandas for "take the DST reading", the FIRST pass
+through the repeated hour -- and its docstring asserted that was lubridate's
+choice. Measured against lubridate 1.9.5 under R 4.6.2, it is the second:
+
+    mdy_hm("11/6/2022 1:00", tz="America/Chicago")
+      lubridate -> 2022-11-06 01:00:00 CST, epoch 1667718000
+      this code -> 2022-11-06 01:00:00 CDT, epoch 1667714400
+
+One hour, one row per autumn, inside the one module whose whole job is to not
+diverge.
+
+**A repeated hour multiplies through the joins, and nothing said so.** Both
+passes carry the same wall-clock label, so both resolve to one instant -- in
+lubridate too. The loggers write the label twice, so the key is duplicated in
+every source at once, and `merge_sources` performs three inner joins on it:
+2 -> 4 -> 8 -> 16 rows at a single timestamp, none of which `na.omit`
+removes. Verified in R: 4 rows in, 18 out, 16 at the repeated instant. That
+is what the original analysis did, so it is kept and REPORTED rather than
+quietly fixed.
+
+**The spring-forward hour was stacked, not dropped.** The appliances file's
+naive labels run straight through 2016-03-27, including six -- 02:00 to 02:50
+-- that do not exist in Europe/Brussels. `nonexistent="shift_forward"` mapped
+all six onto 03:00, where a real row already sat: seven rows on one instant,
+19,735 rows across 19,729 timestamps, and a ten-minute step the module
+docstring still called unbroken.
+
+The zone is right, which was worth checking, because labels running through a
+transition is exactly what a DST-ignoring logger produces. Fitting a 24-hour
+harmonic to outdoor temperature over the fourteen days either side puts the
+daily peak at 15.18 h UTC before and 14.86 h after under Europe/Brussels,
+against +0.69 h of movement under a fixed UTC+1. The sun does not move an
+hour in a day.
+
+## 52. Two acceptance thresholds, so two Rashomon sets (2026-12-15)
+
+Review finding M8. `guntersville.config.MSE_ACCEPTANCE` is 1.5 degC^2 -- the
+study's own criterion, and the one the R original filters on
+(`GuntersvilleReconstruction.R:248`, which filters `MSE-Test <= 1.5`). Six
+scripts read it: 03, 04, 06, 07, 08, 09, and 11 as a fallback.
+
+`framework/examples/guntersville.yaml` said `acceptance: 1.0`, and had since
+the first commit. So the scripts and the manifest runner built two different
+Rashomon sets from one record, and the dashboard published the narrower one
+--  **166 of 256 candidates against 160** -- without either number being
+wrong anywhere it was read. That is the characteristic cost of writing a
+constant twice: both sites are internally consistent and the disagreement is
+only visible from outside both.
+
+A manifest is YAML and cannot read a Python constant, so the two cannot be
+collapsed into one declaration.
+`tests/test_acceptance_is_one_number.py` holds them together instead, and
+also checks that no script re-types the value as a literal.
+
+### 52.1 A coincidence worth naming, because it nearly corroborated the wrong thing
+
+The figures `160` and `166` of 256 appear TWICE in this response, for
+unrelated reasons, and they are not the same measurement.
+
+  * section 44.1 (finding C6): the Rashomon set grows 160 -> 166 when the
+    sweep stops ranking on the test block. Both figures are at threshold 1.5.
+  * here (finding M8): the Rashomon set is 160 at threshold 1.0 and 166 at
+    1.5, on one ranking.
+
+An earlier draft of this section cited the table in section 11 as
+corroboration for the M8 measurement. It is not: that table is a
+before-and-after of the C6 fix with the threshold held at 1.5 throughout.
+The agreement is arithmetic coincidence on a 256-candidate field, and
+treating it as confirmation would have been a false check of exactly the
+kind this response keeps finding elsewhere.
+
+`docs/AUDIT.md` section 5's dependent counts -- "40 inside, 11 outside, 1
+straddles" -- were measured at 1.0 and are marked pending re-measurement
+rather than rescaled, for the same reason.
+
+## 53. One model, filed eleven times (2026-12-15)
+
+Review finding M6. The runner crosses every architecture with every learner.
+Some architectures have no learner: persistence holds the issue-time
+observation flat and has nothing to fit, and the framework's own building
+example ships one. Crossed with the eleven cards of
+`linear_family + kernel_family + tree_family` it produced ELEVEN ROWS FOR ONE
+MODEL -- all scoring an identical 44.879 RMSE on the building example,
+separated only by the name and complexity class of a card none of them read.
+
+What that cost, measured rather than argued:
+
+  * eleven rows in a pool of twenty-two, so every count of how many
+    candidates were considered is wrong by ten;
+  * eleven members of any Rashomon set the floor clears, for one model --
+    and the size of that set is the quantity this whole method turns on;
+  * eleven complexity classes between 1 and 5 for a rule with no parameters,
+    because the class came off whichever card it was paired with: the same
+    flat line filed as a linear model and as gradient boosting;
+  * eleven identical backtests.
+
+`scripts/15_export_forecast_bench.py` already emitted its two baselines
+"first, and exactly once", for this reason and in those words. The
+framework's own runner did not, which is why the shipped example carried the
+duplicates -- the Guntersville-specific path had the lesson and the general
+path never received it, the same asymmetry as findings M7 and H1.
+
+### 53.1 The trigger is measured, not declared
+
+`n_models == 0` is an architecture's PROMISE that it fits nothing. Whether it
+actually called the factory it was handed is what the run observes, and the
+two are not the same claim. An architecture that fits something of its own
+making -- no card involved -- produces identical duplicates while honestly
+declaring `n_models = 1`, so a declaration-based trigger would not catch it.
+The measurement does, and where the two disagree the run says so.
+
+That distinction is the general lesson of this whole review response in one
+line: what a component says about itself is a hypothesis, and the run is the
+only thing that can confirm it.

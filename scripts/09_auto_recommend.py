@@ -87,6 +87,7 @@ def main() -> None:
         print(rpt.decision_trail(rec))
 
         tag = label.split(".")[0].strip().lower()
+        cfg.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         out = cfg.OUTPUT_DIR / f"tradeoffs_{tag}.png"
         rpt.tradeoff_figure(rec, path=out, title=label)
         rec.candidates.to_csv(cfg.OUTPUT_DIR / f"candidates_{tag}.csv", index=False)

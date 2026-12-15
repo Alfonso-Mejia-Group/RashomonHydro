@@ -161,7 +161,31 @@ FORECAST_WARMUP_HOURS = 4 * FORECAST_HORIZON_HOURS
 
 SEARCH_MA = list(range(24, 337, 24))
 
-# Model acceptance threshold quoted in the paper.
+# Model acceptance threshold quoted in the paper, and THE ONE PLACE IT IS
+# WRITTEN DOWN. 1.5 degC^2 on the SELECT window -- an RMSE of 1.22 degC.
+#
+# It is the study's own criterion rather than a statistical choice, which is
+# what makes the Rashomon set here an operationally meaningful object --
+# "every model that meets the requirement" -- instead of a band around
+# whatever the best candidate happened to score. The R original filters on it
+# directly:
+#
+#     GuntersvilleReconstruction.R:248
+#         filter(`MSE-Test`<=1.5, fixedWindow=='FALSE')
+#
+# See PORTING_NOTES section 9: "The tolerance is anchored to the domain, not
+# chosen statistically."
+#
+# `framework/examples/guntersville.yaml` has to repeat the number, because a
+# manifest is YAML and cannot read a Python constant. It said 1.0 from the
+# first commit, so the six scripts that read this constant and the manifest
+# runner that reads the YAML built DIFFERENT RASHOMON SETS from the same
+# record -- 166 of 256 candidates against 160 -- and the dashboard published
+# the narrower one (review finding M8).
+#
+# `tests/test_acceptance_is_one_number.py` now fails if the two drift again.
+# Two numbers that must agree and are written in two files will eventually
+# disagree; the only question is whether anything notices.
 MSE_ACCEPTANCE = 1.5         # degC^2
 
 # --------------------------------------------------------------------------- #

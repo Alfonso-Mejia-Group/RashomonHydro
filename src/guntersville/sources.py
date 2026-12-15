@@ -23,6 +23,7 @@ and the two would drift.
 """
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 from rashomon import paths as _paths
@@ -41,14 +42,46 @@ class TaildeckSource:
     Satisfies the DataSource protocol in src/rashomon/protocols.py.
     """
 
-    def __init__(self, root: str | None = None, target_join: str = "left"):
-        #: Accepted and recorded for provenance. The underlying loaders take
-        #: their paths from guntersville.config, so a caller that passes a
-        #: different root is telling the adapter something it cannot honour
-        #: yet -- and being told so is better than being quietly ignored.
-        self.root = root
+    def __init__(self, root: str | None = None, target_join: str = "left",
+                 synthetic: bool | None = None):
+        #: SAID, rather than quietly ignored. The comment here used to claim
+        #: `root` was "accepted and recorded for provenance", and that a
+        #: caller passing one it could not honour would be told so -- and
+        #: then the value was stored and nothing else. It was not recorded
+        #: either: `describe()` never mentioned it. Meanwhile the shipped
+        #: manifest passed `root: data/`, which pointed nowhere and did
+        #: nothing, for the life of the file (review finding M7).
+        #:
+        #: There is no per-instance root to honour. Every path comes from
+        #: `guntersville.config`, which reads RASHOMON_DATA_ROOT once at
+        #: import. A root that silently does nothing is how an analysis ends
+        #: up reading a record nobody chose, so an unhonourable one is now
+        #: fatal rather than ornamental.
+        self.root = str(root) if root is not None else None
+        if root is not None:
+            want, have = Path(root), Path(cfg.DATA_ROOT)
+            if want.resolve() != have.resolve():
+                raise SystemExit(
+                    f"TaildeckSource was given root={root!r} and cannot "
+                    f"honour it.\n\n"
+                    f"  Every path this adapter reads comes from "
+                    f"guntersville.config, which\n"
+                    f"  takes the data root from the environment, once:\n\n"
+                    f"      RASHOMON_DATA_ROOT -> {have}\n"
+                    f"      requested          -> {want.resolve()}\n\n"
+                    f"  Set the variable instead, or drop the parameter. "
+                    f"This used to be\n  accepted and ignored.\n")
         self.target_join = target_join
+        #: A DECLARATION about the record behind the configured paths, not a
+        #: measurement of it. It was hard-coded `False`, which is a claim
+        #: this adapter has no way to check: a plausible stand-in written to
+        #: the same filenames loads identically and would have been reported
+        #: as the real gage record. `None` means nobody said, and
+        #: `describe()` publishes a fingerprint either way so that whatever
+        #: was read can be identified afterwards. See `_fingerprint`.
+        self.synthetic = None if synthetic is None else bool(synthetic)
         self._frame: pd.DataFrame | None = None
+        self._fframe: pd.DataFrame | None = None
 
     def load(self) -> pd.DataFrame:
         """The merged record, un-split and un-transformed.
@@ -108,11 +141,119 @@ class TaildeckSource:
             "  Two worked examples run without them:\n\n"
             "    python -m rashomon.cli "
             "framework/examples/building/building.yaml\n"
-            "        synthetic, no download, under a minute\n\n"
+            "        synthetic, no download, about two hours\n\n"
             "    python framework/examples/appliances/fetch_data.py\n"
             "    python -m rashomon.cli "
             "framework/examples/appliances/appliances.yaml\n"
             "        real, public, CC BY 4.0\n")
+
+    def forecast_frame(self) -> pd.DataFrame:
+        """One row per ``(analysis_time, lead_hour)``: the forecast's frame.
+
+        THE MANIFEST HAS ASKED FOR THIS SINCE IT WAS WRITTEN and never got
+        it. `framework/examples/guntersville.yaml` declares
+        `forecast.inputs.source: adapter`, which tells the runner to call
+        exactly this method; there was no such method, so the runner printed
+        a line and returned nothing, and the whole forecast half of the
+        shipped reservoir manifest was dead for the life of the file
+        (review finding M7). Nothing failed, because nothing checked: the
+        forecast block parsed, validated and ran zero candidates.
+
+        The method the runner looks for was not in the DataSource protocol
+        either, so there was no contract for an adapter author to satisfy.
+        It is now -- see `rashomon.protocols.DataSource`.
+
+        WHAT MAKES THIS A FORECAST FRAME rather than the record reindexed.
+        `TA`/`TD`/`RW` are the GFS *forecast* at that lead, carrying the
+        forecast's own error, which grows with lead; `TW` is the gage, and
+        `anchor_obs` is the gage reading at the ORIGIN -- known at issue
+        time by definition. Training on this is bias-correcting real
+        forecast inputs. Substituting observations would measure a
+        different and much easier problem, which is why `inputs.source`
+        exists as a manifest decision at all.
+
+        The frame is built once and cached: the runner asks for it once per
+        call, but `load()` is cached for the same reason and a reader
+        comparing the two should not find one of them re-reading 5,828
+        parquet files per architecture.
+
+        Carried in the manifest's own timezone rather than UTC (the
+        underlying default), so the two frames this adapter returns are on
+        one clock. The runner compares origins against manifest windows,
+        which are tz-aware in that zone; comparing across zones would be
+        arithmetically correct and unreadable in a traceback.
+        """
+        if self._fframe is None:
+            self._require_data()
+            self._require_forecast_archive()
+            from . import gfs as ggfs       # pyarrow; not every caller wants it
+            frame = ggfs.lead_resolved_frame(tz=getattr(cfg, "TZ", "UTC"))
+            need = ("analysis_time", "lead_hour", "valid_time", "anchor_obs",
+                    cfg.TARGET)
+            missing = [c for c in need if c not in frame.columns]
+            if missing:
+                raise RuntimeError(
+                    f"lead_resolved_frame() returned no {missing} column(s); "
+                    f"the forecast protocol requires {list(need)}.")
+            self._fframe = frame
+        return self._fframe
+
+    @staticmethod
+    def _require_forecast_archive() -> None:
+        """Fail with an explanation rather than a FileNotFoundError.
+
+        The same courtesy `_require_data` extends to the gage record. The
+        GFS archive is a separate download and a separate several hundred
+        megabytes, so a clone with the reservoir CSVs can still be missing
+        it, and the failure then surfaces from inside a pyarrow dataset scan
+        naming a directory the reader has never heard of.
+        """
+        from . import gfs as ggfs
+        missing = [v for v in ggfs.GFS_VARIABLES
+                   if not ggfs.variable_dir(v).exists()]
+        if not missing:
+            return
+        raise SystemExit(
+            "The GFS forecast archive is not present, and is not shipped "
+            "with this repository.\n\n"
+            f"  expected under {Path(cfg.WEATHER_DIR) / 'gfs' / cfg.SITE_ID}:\n"
+            f"       {', '.join(missing)}\n\n"
+            f"{_paths.explain(cfg.PROJECT_ROOT)}\n\n"
+            "  It is public NOAA data. Retrieve it with:\n\n"
+            "    python scripts/00_retrieve_gfs_forecast.py\n\n"
+            "  Without it this manifest's SIMULATION half still runs; only "
+            "the\n  forecast half needs forecast meteorology.\n")
+
+    def _fingerprint(self) -> dict[str, dict]:
+        """What was actually read, in a form someone else can check.
+
+        `describe()`'s job, in the protocol's own words, is that "a result
+        whose data cannot be identified is not reproducible". It listed four
+        PATHS, which identify where a file was, not what was in it -- and
+        said `synthetic: False` about contents it never looked at. A stand-in
+        written to those paths produced a bench that claimed the TVA record.
+
+        A digest cannot prove a record is genuine; nothing here can. It can
+        make two runs comparable and make a substitution visible after the
+        fact, which is the difference between a claim and a checkable claim.
+        Four files, 27 MB, 0.03 s -- cheap enough not to need a flag.
+        """
+        out: dict[str, dict] = {}
+        for name, path in (("reservoir", cfg.RESERVOIR_CSV),
+                           ("met", cfg.MET_CSV),
+                           ("depth_temps", cfg.DEPTH_TEMP_CSV),
+                           ("target", cfg.TW_CSV)):
+            p = Path(path)
+            if not p.exists():
+                out[name] = {"present": False}
+                continue
+            h = hashlib.sha256()
+            with open(p, "rb") as fh:
+                for block in iter(lambda: fh.read(1 << 20), b""):
+                    h.update(block)
+            out[name] = {"present": True, "bytes": p.stat().st_size,
+                         "sha256": h.hexdigest()}
+        return out
 
     def feature_groups(self) -> dict[str, list[str]]:
         """The seven declared feature sets, plus the manual selection.
@@ -144,9 +285,27 @@ class TaildeckSource:
         return out
 
     def describe(self) -> dict[str, Any]:
+        """Provenance for the export, with nothing in it this adapter cannot
+        support.
+
+        `synthetic` was the literal `False`. That is a statement about the
+        CONTENTS of four configured paths, and this adapter never looks: a
+        plausible stand-in written to the same filenames loads identically,
+        and every run on it would have been published as the TVA gage
+        record. It is now whatever the caller declared -- `None` when nobody
+        did -- and `fingerprint` carries the evidence that makes the
+        declaration checkable. Review finding M7.
+        """
         return {
             "name": "Guntersville Taildeck (Browns Ferry)",
-            "synthetic": False,
+            "synthetic": self.synthetic,
+            # No `data_root` beside this. It would be a second copy of the
+            # absolute path already in `sources` below, and this dict is
+            # published: `export.build_payload` puts it in bench.json whole.
+            # One copy of somebody's home directory in a shared artefact is
+            # one more than the provenance needs; the fingerprint is what
+            # identifies the record, and it names no machine.
+            "fingerprint": self._fingerprint(),
             "target": cfg.TARGET,
             "timezone": getattr(cfg, "TZ", "America/Chicago"),
             "sources": {

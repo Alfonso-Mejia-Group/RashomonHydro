@@ -3,8 +3,9 @@
 What this figure is for
 -----------------------
 The two halves of the bench are now scored on the same hold-out window
-(2024-02-01 to 2024-09-15) against the same hour-of-year climatology, so their
-skill numbers finally sit on one scale. They are NOT, however, the same task:
+(2024-02-01 to 2024-09-15, an origin counting only when its whole 384 h
+horizon verifies inside it) against the same hour-of-year climatology, so
+their skill numbers finally sit on one scale. They are NOT, however, the same task:
 
     simulation   reconstruct TW from 10 contemporaneous in-situ depth sensors
     forecast     predict TW up to 384 h ahead from GFS forcing plus a single
@@ -49,6 +50,7 @@ spec.loader.exec_module(bm)
 from guntersville import config as cfg                    # noqa: E402
 from guntersville import forecast as F                    # noqa: E402
 from guntersville import gfs as g                         # noqa: E402
+from rashomon import forecasting as fx                 # noqa: E402
 from rashomon.repository import build_repository      # noqa: E402
 
 # Reference categorical slots 1-3. Validated, not chosen by eye:
@@ -68,12 +70,20 @@ def main() -> int:
     ok = o[(o >= frame.valid_time.min() + pd.Timedelta(hours=cfg.FORECAST_WARMUP_HOURS))
            & (o <= frame.valid_time.max() - pd.Timedelta(hours=cfg.FORECAST_HORIZON_HOURS))
            & (o.tz_convert("UTC").hour % cfg.FORECAST_ISSUE_INTERVAL_HOURS == 0)]
-    hold = [t for t in ok if t >= bm.TEST_START]
+    # The window's own rule, shared with scripts 15 and 16: inside the
+    # hold-out AND verifying inside it. `t >= TEST_START` alone ran sixteen
+    # days past the 2024-09-15 gage step, so the long-lead end of this curve
+    # -- the part the figure is about -- was scored against a drifted gage.
+    hold = fx.split_origins(ok, cfg.FORECAST_HORIZON_HOURS,
+                            {"holdout": (bm.TEST_START, bm.TEST_END)})["holdout"]
     if len(hold) > 240:
         step = len(hold) / 240
         hold = [hold[int(i * step)] for i in range(240)]
 
-    ref_fn = bm.climatology(frame[frame.analysis_time < bm.SELECT_START], cfg.TARGET)
+    # Filtered on VALID time; see script 15. Damped persistence is built from
+    # this table, so on analysis_time one of the three curves drawn here was
+    # reading its own answer out of the reference.
+    ref_fn = bm.climatology(frame[frame.valid_time < bm.SELECT_START], cfg.TARGET)
     card = {c.name: c for c in build_repository()}["Huber"]
 
     series = {

@@ -59,6 +59,7 @@ for label, crit in [
     print(rec.explain())
 
     if label.startswith("OPERATIONAL"):
+        cfg.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         rec.candidates.to_csv(cfg.OUTPUT_DIR / "framework_candidates.csv", index=False)
         print(f"\n(wrote {len(rec.candidates)} characterised candidates to "
               f"outputs/framework_candidates.csv)")

@@ -21,6 +21,11 @@ Thesis.zip
 GuntersvillePrediction/
 GuntersvillePrediction.zip
 *.docx
+# ...except the REFORMS template script 18 fills. The blanket rule above is
+# for the thesis drafts; it also swallowed this input, so the script could
+# not run for anyone who had not fetched the sheet themselves (review M3).
+# The generated docs/model_info_sheet.docx stays ignored -- it is output.
+!model-info-sheet-template.docx
 
 # --- generated ---------------------------------------------------------------
 # dist/index.html is a single 4.6 MB file rebuilt by dashboard/build.py from

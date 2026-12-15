@@ -9,6 +9,8 @@ References:
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pandas as pd
 
@@ -66,21 +68,104 @@ def r_round(x: float) -> int:
 # lubridate::mdy_hm
 # --------------------------------------------------------------------------- #
 
+#: Accepted in order. The 2-digit form is what the record actually carries;
+#: the 4-digit form is what DATA.md told people to build, and a file written
+#: to the documentation used to parse as nothing at all (review M2).
+MDY_FORMATS = ("%m/%d/%y %H:%M", "%m/%d/%Y %H:%M")
+
+
 def mdy_hm(series: pd.Series, tz: str = "America/Chicago") -> pd.Series:
     """lubridate::mdy_hm(x, tz=...) equivalent.
 
     Divergences handled:
 
     * Input is m/d/y H:M with a 2-digit year ("7/31/21 19:00").  ``%y`` maps
-      00-68 -> 2000-2068, which matches R's behaviour for this data.
+      00-68 -> 2000-2068, which matches R's behaviour for this data.  A
+      4-digit year is accepted too; see below.
     * Times that do not exist in the tz (the 02:00 hour on the spring-forward
       date) become NaT.  The R scripts rely on exactly this -- they document
       "this only happens once per year, row is omitted" and then drop NA dates.
-    * Ambiguous times (the repeated hour on fall-back) resolve to the FIRST
-      (still-DST) occurrence, which is what lubridate does.
+    * Ambiguous times (the repeated hour on fall-back) resolve to the SECOND
+      (standard-time) occurrence, because that is what lubridate does -- see
+      below.
+
+    THE REPEATED AUTUMN HOUR WENT THE WRONG WAY (review M5).
+
+    This parser used `ambiguous=True`, which in pandas means "take the DST
+    reading", i.e. the FIRST of the two passes through the repeated hour, and
+    the docstring here asserted that was lubridate's behaviour. It is not.
+    Measured against lubridate 1.9.5 under R 4.6.2:
+
+        mdy_hm("11/6/2022 1:00", tz="America/Chicago")
+          lubridate -> 2022-11-06 01:00:00 CST   (epoch 1667718000)
+          this code -> 2022-11-06 01:00:00 CDT   (epoch 1667714400)
+
+    lubridate takes the SECOND, standard-time pass. So every row falling in
+    the repeated hour was placed an hour early relative to the R this module
+    exists to reproduce -- one row per autumn on the record's own test file.
+    That is small, but a deliberate divergence inside `rcompat` is worse than
+    the same divergence anywhere else in the port, because it is invisible to
+    the parity checks built to catch exactly this.
+
+    `ambiguous=False` selects the non-DST reading, which matches.
+
+    What this does NOT fix: both passes through the repeated hour carry the
+    same wall-clock label, so both still resolve to one instant and the
+    record keeps a duplicate timestamp. lubridate does that too, and so does
+    the R the loaders reproduce, so it is left alone here and reported in
+    `guntersville.data.merge_sources` instead.
+
+    TWO WAYS TO GET NaT, AND ONLY ONE OF THEM IS MEANT (review M2).
+
+    `errors="coerce"` cannot tell "this hour does not exist in Chicago" from
+    "this is not the format I was given". The first is deliberate and happens
+    13 times in a 14-year file. The second meant that a CSV built to the
+    documented `M/D/YYYY H:MM` -- a 4-digit year, which this parser did not
+    accept -- coerced EVERY row to NaT, and the loaders then dropped every
+    row as unparseable. 0 of 7,907 rows, no error, no warning.
+
+    So the two are now separated. The format is tried in both widths; what is
+    still unparsed afterwards is a format problem, not a DST one, and it is
+    reported. All of it failing raises, because a file that parses to nothing
+    is never what the caller wanted. Some of it failing warns with a count
+    and examples, which keeps DATA.md's "rows whose date will not parse are
+    dropped, deliberately" true while making it visible.
+
+    On the four real files this is silent: 331,000 rows, 0 format failures,
+    13 + 13 + 13 + 1 nonexistent local times.
     """
-    naive = pd.to_datetime(series, format="%m/%d/%y %H:%M", errors="coerce")
-    return naive.dt.tz_localize(tz, ambiguous=True, nonexistent="NaT")
+    s = series if isinstance(series, pd.Series) else pd.Series(series)
+
+    blank = s.isna()
+    if s.dtype == object or pd.api.types.is_string_dtype(s):
+        blank = blank | (s.astype("string").str.strip() == "")
+
+    naive = pd.to_datetime(s, format=MDY_FORMATS[0], errors="coerce")
+    for fmt in MDY_FORMATS[1:]:
+        todo = naive.isna() & ~blank
+        if not todo.any():
+            break
+        # Only the rows the first format could not take, so anything that
+        # already parsed keeps the year mapping %y gave it.
+        naive.loc[todo] = pd.to_datetime(s[todo], format=fmt, errors="coerce")
+
+    bad = naive.isna() & ~blank
+    if bad.any():
+        n, total = int(bad.sum()), int((~blank).sum())
+        eg = ", ".join(repr(v) for v in s[bad].head(3))
+        detail = (f"{n:,} of {total:,} dates match neither "
+                  f"{MDY_FORMATS[0]!r} nor {MDY_FORMATS[1]!r}. First: {eg}")
+        if n == total:
+            raise ValueError(
+                f"no date in this column could be parsed. {detail}\n"
+                "Every row would be dropped as unparseable, which is how "
+                "this used to fail silently. See docs/DATA.md.")
+        warnings.warn(f"dropping unparseable dates: {detail}",
+                      RuntimeWarning, stacklevel=2)
+
+    # ambiguous=False -> the standard-time (second) pass through the
+    # repeated hour, which is lubridate's choice; see the note above.
+    return naive.dt.tz_localize(tz, ambiguous=False, nonexistent="NaT")
 
 
 # --------------------------------------------------------------------------- #
@@ -117,7 +202,34 @@ def na_approx(
     if not isna.any():
         return s
 
+    # zoo cannot interpolate from fewer than two observations and hands the
+    # series back untouched rather than extrapolating a constant from one
+    # point. `ffill().bfill()` was happy to: a column with a single reading
+    # came back as that reading repeated down its whole length.
+    if int((~isna).sum()) < 2:
+        return s
+
     filled = s.interpolate(method="index", limit_area="inside")
+
+    # RULE 2 FIRST, THEN maxgap. This ran the other way round, and the
+    # `ffill().bfill()` below -- commented "rule=2 only extends the ends" --
+    # fills EVERY remaining NA, including the interior runs that the maxgap
+    # test had just deliberately reverted. So maxgap did nothing whenever
+    # rule=2 was asked for, and the longest gaps, which are the ones it
+    # exists to protect, came back as the last observed value held flat.
+    #
+    # On this project's own data that is `load_depth_temps`, which NaNs the
+    # hand-identified bad-sensor windows and then calls exactly this
+    # combination: the manual quality control was undone one line later, and
+    # an offline depth sensor was handed to the bench as a frozen constant
+    # that looks like a reading.
+    #
+    # zoo's order is the other one. `.fill_short_gaps` takes the FULLY
+    # filled series -- interpolated and rule-extrapolated -- and masks back
+    # to NA every run of the ORIGINAL that was longer than maxgap, the
+    # leading and trailing runs included.
+    if rule == 2:
+        filled = filled.ffill().bfill()
 
     if maxgap is not None:
         # Undo any fill whose originating NA-run exceeded maxgap.
@@ -127,10 +239,6 @@ def na_approx(
                 keep[start:stop] = True
         revert = isna & ~keep
         filled[revert] = np.nan
-
-    if rule == 2:
-        # Interior gaps are already handled; rule=2 only extends the ends.
-        filled = filled.ffill().bfill()
 
     return filled
 

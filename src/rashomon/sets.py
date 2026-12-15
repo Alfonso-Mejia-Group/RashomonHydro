@@ -141,6 +141,97 @@ def rashomon_set(
                        best_loss=best, threshold=threshold, loss_col=loss_col)
 
 
+def acceptance_set(
+    results: pd.DataFrame,
+    acceptance: float = None,
+    loss_col: str = "select_mse",
+) -> tuple:
+    """The Rashomon set anchored to the DOMAIN requirement, plus a report.
+
+    ``rashomon_set`` above anchors the tolerance to the best model in the
+    pool: R = { f : L(f) <= L(f_hat) + eps }. That is the statistical object.
+    This is the operational one, the form the module docstring argues for --
+    "every model that meets the requirement" -- and it is the form a manifest
+    actually declares, as ``evaluation.acceptance`` in squared target units.
+
+    Returns ``(marked, report)``. ``marked`` is ``results`` with ``eligible``
+    and ``ineligible_reason`` set for anything above the threshold; ``report``
+    carries the numbers the run should print and the export should ship.
+
+    Why this is not optional plumbing. The runner ranked every candidate it
+    fitted and never built a Rashomon set at all: ``cli.py`` did not import
+    this module, and ``acceptance`` reached only the export payload and the
+    page's header, where it read as a requirement that had been applied. It
+    had not been. On the shipped appliances manifest no candidate came within
+    reach of the declared 4,900 Wh^2 -- the best was about 8,300 -- and all
+    132 were ranked anyway, under a header announcing the threshold they all
+    missed. A number displayed beside a leaderboard it did not filter is
+    worse than an absent one, because a reader has no way to tell.
+
+    Three cases, and the third is the one that matters:
+
+    * no acceptance declared -- no gate, and the report says so. A manifest
+      that states no requirement gets the full field, which is honest.
+    * some candidates meet it -- they are the Rashomon set. The ratio
+      |R(F)|/|F| goes in the report; it is the quantity the whole selection
+      argument turns on, and until now the general runner never computed it.
+    * NONE meets it -- reported as an EMPTY SET, loudly, and nothing is
+      marked ineligible. Excluding the entire field would leave the caller
+      with nothing to show and would be read as a crash; the useful and
+      honest answer is "no model here meets the stated requirement, the
+      selection question does not arise, and here is the field anyway".
+      ``empty`` in the report is what the caller must act on.
+
+    A candidate whose loss was never measured stays in. A measurement that
+    was not taken is not evidence of failure -- the same rule the accuracy
+    floor in ``taxonomy.score`` follows, and for the same reason.
+    """
+    out = results.copy()
+    if "eligible" not in out.columns:
+        out["eligible"] = True
+    if "ineligible_reason" not in out.columns:
+        out["ineligible_reason"] = ""
+
+    report = {"acceptance": None if acceptance is None else float(acceptance),
+              "loss_col": loss_col, "applied": False, "empty": False,
+              "n_members": None, "n_measured": 0, "n_total": int(len(out)),
+              "ratio": None, "best_loss": None, "reason": ""}
+
+    if acceptance is None:
+        report["reason"] = "the manifest declares no acceptance threshold"
+        return out, report
+    if loss_col not in out.columns:
+        report["reason"] = f"no {loss_col!r} column on the candidates"
+        return out, report
+
+    loss = pd.to_numeric(out[loss_col], errors="coerce")
+    measured = loss.notna() & np.isfinite(loss)
+    report["n_measured"] = int(measured.sum())
+    if not report["n_measured"]:
+        report["reason"] = f"no candidate has a finite {loss_col}"
+        return out, report
+
+    report["best_loss"] = float(loss[measured].min())
+    member = measured & (loss <= float(acceptance))
+    report["n_members"] = int(member.sum())
+    report["ratio"] = report["n_members"] / report["n_measured"]
+
+    if not report["n_members"]:
+        report["empty"] = True
+        report["reason"] = (
+            f"no candidate meets the declared acceptance "
+            f"({float(acceptance):g}); the best is {report['best_loss']:.4g}")
+        return out, report
+
+    report["applied"] = True
+    above = measured & ~member
+    out.loc[above & out["eligible"], "ineligible_reason"] = (
+        f"does not meet the declared acceptance "
+        f"({loss_col} > {float(acceptance):g})")
+    out.loc[above, "eligible"] = False
+    return out, report
+
+
 def rashomon_curve(
     results: pd.DataFrame,
     loss_col: str = "loss",

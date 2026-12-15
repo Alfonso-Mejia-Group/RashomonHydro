@@ -147,6 +147,30 @@
       B.state.axis = {};
       data.axes.forEach(a => { B.state.axis[a.name] = a.weight * 3; });
     }
+
+    // The manifest's own weights, kept so "reset" can return to them.
+    //
+    // Reset set every axis to 1 and cleared the metric weights, which is the
+    // manifest's position only when the manifest declares three equal axes
+    // and no metric weight. All three shipped examples do, so the two
+    // agreed by coincidence; a project weighting accuracy at 0.5 would have
+    // had "reset" move it somewhere it never asked for and call that the
+    // default.
+    B.DEFAULT_AXIS_W = Object.assign({}, B.state.axis);
+
+    // Per-metric weights, declared in the manifest and until now discarded.
+    //
+    // The page seeded every metric at 1.0 while the exporter ranked with the
+    // declared weight, so the two disagreed about the same candidates under
+    // the same stated preferences -- and neither looked wrong on its own.
+    // The building example declares `peak_window_skill` at 2.0 for a reason
+    // it states: the demand charge is set in that window. Review finding H3.
+    B.DEFAULT_METRIC_W = {};
+    (B.DATA.metrics || []).forEach(m => {
+      const w = Number(m.weight);
+      B.DEFAULT_METRIC_W[m.name] = isFinite(w) && w > 0 ? w : 1;
+    });
+    B.state.metric = Object.assign({}, B.DEFAULT_METRIC_W);
     B.SERIES = series || null;
     B.FCSERIES = fcseries || null;
 
@@ -196,11 +220,19 @@
       const b = e.target.closest("button"); if (!b) return;
       B.state.out = b.dataset.out; B.state.traces = null; B.render();
     });
+    // Reset returns to what the MANIFEST declared, not to a flat 1.0.
     document.getElementById("reset").addEventListener("click", () => {
-      B.AXES.forEach(a => { B.state.axis[a] = 1; document.getElementById("w-" + a).value = 1; });
-      B.state.metric = {};
+      B.AXES.forEach(a => {
+        const w = (B.DEFAULT_AXIS_W || {})[a];
+        B.state.axis[a] = w === undefined ? 1 : w;
+        const n = document.getElementById("w-" + a); if (n) n.value = B.state.axis[a];
+      });
+      B.state.metric = Object.assign({}, B.DEFAULT_METRIC_W || {});
       B.state.traces = null;
-      B.DATA.metrics.forEach(m => { const n = document.getElementById("m-" + m.name); if (n) n.value = 1; });
+      B.DATA.metrics.forEach(m => {
+        const n = document.getElementById("m-" + m.name);
+        if (n) n.value = B.state.metric[m.name] === undefined ? 1 : B.state.metric[m.name];
+      });
       B.render();
     });
 
@@ -216,7 +248,34 @@
       "<span><b>fit</b> → " + B.esc(w.train_end) + "</span>" +
       "<span><b>ranked on</b> " + B.esc(w.select_start || w.train_end) + " → " + B.esc(w.select_end || w.test_start) + "</span>" +
       "<span><b>held out</b> " + B.esc(w.test_start) + " → " + B.esc(w.test_end) + "</span>" +
-      "<span><b>acceptance</b> " + B.DATA.acceptance_mse + " MSE</span>";
+      acceptanceChip();
+
+    // What the acceptance threshold DID, not only what it says.
+    //
+    // This chip read "acceptance 4900 MSE" beside a table of 132 candidates,
+    // none of which met it, because the exporter shipped the number and
+    // nothing else. A reader had no way to tell the difference between a
+    // requirement that had filtered the field and one that had been printed
+    // at it. Now the chip names the outcome: how many models are in the
+    // Rashomon set, or that the set is empty.
+    function acceptanceChip() {
+      const a = B.DATA.acceptance || {};
+      const v = B.DATA.acceptance_mse;
+      if (v === null || v === undefined) return "";
+      if (a.empty) {
+        return "<span class=\"warn\"><b>acceptance</b> " + B.esc(String(v)) +
+          " MSE &mdash; NO candidate meets it (best " +
+          B.fmt(a.best_loss, 1) + ")</span>";
+      }
+      if (!a.applied) {
+        return "<span><b>acceptance</b> " + B.esc(String(v)) +
+          " MSE <i>(not applied: " + B.esc(a.reason || "no measured loss") +
+          ")</i></span>";
+      }
+      return "<span><b>acceptance</b> " + B.esc(String(v)) + " MSE &mdash; " +
+        a.n_members + " of " + a.n_measured + " in the Rashomon set (" +
+        B.fmt(a.ratio, 2) + ")</span>";
+    }
 
     B.renderFooter();
 
