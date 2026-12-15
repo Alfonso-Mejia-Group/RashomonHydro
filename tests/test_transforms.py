@@ -118,10 +118,17 @@ def test_interpolation_gap_applies_whatever_the_alignment():
 
 def test_apply_embargo_takes_from_the_earlier_side():
     frame = marker_frame()
+    before_later = int((frame.date >= BOUNDARY).sum())
+    before_earlier = int((frame.date < BOUNDARY).sum())
     kept = tf.apply_embargo(frame, "date", BOUNDARY, 24)
     assert kept.date.max() < BOUNDARY - pd.Timedelta(hours=23)
-    # The later partition is untouched: it is what the model is judged on.
-    assert (frame.date >= BOUNDARY).sum() == (frame.date >= BOUNDARY).sum()
+    # It takes the embargo out of the EARLIER side, one row per hour.
+    assert len(kept) == before_earlier - 24
+    # ...and does not touch the frame it was handed. The counts have to be
+    # taken BEFORE the call to mean anything: this line used to compare an
+    # expression with itself and could not fail (review M1).
+    assert int((frame.date >= BOUNDARY).sum()) == before_later
+    assert int((frame.date < BOUNDARY).sum()) == before_earlier
 
 
 # --------------------------------------------------------------------------- #

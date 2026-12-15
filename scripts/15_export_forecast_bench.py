@@ -44,6 +44,8 @@ import pandas as pd                                       # noqa: E402
 from guntersville import config as cfg                    # noqa: E402
 from guntersville import forecast as F                    # noqa: E402
 from guntersville import gfs as ggfs                      # noqa: E402
+from rashomon import complexity as cx                  # noqa: E402
+from rashomon import forecasting as fx                 # noqa: E402
 from rashomon import metrics as gm                    # noqa: E402
 from rashomon.repository import build_repository      # noqa: E402
 
@@ -64,16 +66,39 @@ POOL = ROOT / "scripts" / "forecast_pool.json"
 # 2024-08-30 (2026-10-16). These are the same partitions the simulation half
 # is scored on, so for the first time the two halves are comparable.
 #
-#   select  2023-07-01 -> 2024-01-31   860 scorable origins
-#   test    2024-02-01 -> 2024-09-14   866 scorable origins
+#   select  2023-07-01 -> 2024-01-15   796 scorable origins
+#   test    2024-02-01 -> 2024-08-29   802 scorable origins
 #
-# The test window ends where the bench ends it: the Taildeck gage steps
-# -2.2 degC around 2024-09-15 and stops being a usable reference (section 10).
+# Each window stops a full horizon short of its own end, because an origin is
+# scored in a window only when all 384 h of it verify inside that window. By
+# issue time alone the counts were 860 and 919, the last select origins
+# verified a fortnight into the hold-out, and the hold-out had no upper bound
+# at all -- it ran to 2024-09-28, verifying to 2024-10-14. The test window
+# ends where the bench ends it: the Taildeck gage steps -2.2 degC around
+# 2024-09-15 and stops being a usable reference (section 10).
 SELECT_START = pd.Timestamp("2023-07-01", tz="UTC")
 TEST_START = pd.Timestamp("2024-02-01", tz="UTC")
 
+#: Where the hold-out ENDS. It had no upper bound, which the comment above
+#: already said it needed: the Taildeck gage steps -2.2 degC around this date
+#: and stops being a usable reference. Origins ran to 2024-09-27 and verified
+#: sixteen days past that, so the last fortnight of hold-out scores were
+#: candidates being measured against a broken instrument. Scripts 10 and 11
+#: have carried this boundary since the simulation half was split; the
+#: forecast half simply never read it.
+TEST_END = pd.Timestamp("2024-09-15", tz="UTC")
+
 #: Training window and retraining cadence, from the search on 2026-10-02:
 #: 1536 h (4 horizons) was best for every architecture, by a wide margin.
+#:
+#: How thin that search was, read off the artifact it left in
+#: `cfg.OUTPUT_DIR/forecast_search.csv`: `n_refits = 2` at `refit_every = 12`
+#: puts it at no more than 24 origins -- six days at a 6 h cadence -- and
+#: `refit_every` takes one value in all 70 rows, so 12 was never compared
+#: against anything. The window was searched; the cadence was assumed. Script
+#: 14 took the EARLIEST origins until the M4 fix, so those six days were also
+#: the front of the archive. Re-running the search now that it spreads its
+#: origins is the only thing that would turn these two numbers into findings.
 TRAIN_WINDOW_HOURS = 1536
 REFIT_EVERY = 12
 
@@ -111,6 +136,32 @@ def climatology(train: pd.DataFrame, target: str) -> callable:
         k = frame["valid_time"].dt.dayofyear * 24 + frame["valid_time"].dt.hour
         return k.map(filled).fillna(overall).to_numpy(dtype="float64")
     return predict
+
+
+def reference_training_rows(frame: pd.DataFrame, before: pd.Timestamp):
+    """The rows a LEARNED reference may be fitted on, filtered on VALID time.
+
+    This was `frame.analysis_time < before`, and the difference is the whole
+    of review finding C3. A row's `analysis_time` is when the forecast was
+    issued; its `valid_time` is the hour it verifies against, up to 384 h --
+    sixteen days -- later. Filtering on the first keeps every observation a
+    pre-boundary origin verified against, which means the table is fitted on
+    the first fortnight of the window it then scores.
+
+    On a thick record that would be a rounding error. On this one it is the
+    answer: the archive starts 2021-07-15 and the gage is out 2022-07 to
+    2022-10, so an early-July hour-of-year key had exactly ONE contributing
+    year, and it was the leaked one. Measured on the real archive, the
+    "reference" reproduced the observation to 0.0138 degC RMSE over the first
+    384 h of the selection window; filtered on valid_time it is 0.4754.
+
+    Two things read this table, not one. Skill is `1 - MSE/MSE_ref`, so a
+    reference with no error on some rows deflates skill there for every
+    candidate alike -- bad, but even-handed. `DampedPersistence` is BUILT
+    from the same callable, so on those rows one of the bench's two baselines
+    was being handed the observation.
+    """
+    return frame[frame["valid_time"] < before]
 
 
 def skill(pred, obs, ref) -> float:
@@ -225,7 +276,15 @@ def _row(card, arch, features: list) -> dict:
         "n_features": len(features),
         "inputs": sorted(features),
         "engineered": ["_anchor", "_lead"] if anchored else [],
-        "dependency_surface": len(features),
+        # Sensors to keep alive, not columns to carry. `len(features)`
+        # charged a moving-average variant double (review finding H2);
+        # this half declares `[TA, TD, RW]` and no engineered column, so
+        # the two agree on every candidate in the published pool -- which
+        # is why this is a consistency fix and not a re-run. It stops
+        # being one the moment a forecast feature set carries a smoothed
+        # column, and the half that would then disagree is the one the
+        # operator reads as money.
+        "dependency_surface": cx.distinct_sensors(sorted(features)),
         "train_window_hours": TRAIN_WINDOW_HOURS,
         "refit_every": REFIT_EVERY,
         "is_probabilistic": "probabilistic" in t,
@@ -598,28 +657,45 @@ def main() -> int:
            # because an 18Z run is 12:00 CST but 13:00 CDT.
            & (o.tz_convert("UTC").hour % cfg.FORECAST_ISSUE_INTERVAL_HOURS == 0)]
 
-    def _cap(origins, n):
-        """Thin `origins` to at most `n`, SPREAD across the window.
+    #: Thin to at most `n`, SPREAD across the window rather than sliced from
+    #: its head. Moved into the framework as `fx.thin_evenly` when script 14
+    #: turned out to need the same rule and to have the unfixed version of it
+    #: (review finding M4). The arithmetic is unchanged, so the bench scores
+    #: exactly the origins it scored before.
+    _cap = fx.thin_evenly
 
-        Slicing the head instead collapsed a 4.5-month selection window into its
-        first three weeks: 545 origins became 2023-07-01..2023-07-23, so the
-        scores described late July rather than the window they were labelled
-        with, and the seasonal span the window exists to cover was discarded.
-        """
-        if n is None or len(origins) <= n:
-            return origins
-        step = len(origins) / n
-        return [origins[int(i * step)] for i in range(n)]
-
-    windows = {
-        "select": _cap([t for t in ok if SELECT_START <= t < TEST_START], args.origins),
-        "holdout": _cap([t for t in ok if t >= TEST_START], args.origins),
-    }
+    # An origin belongs to a window only if its WHOLE horizon verifies inside
+    # it. Membership by issue time alone let the last sixteen days of select
+    # origins verify into the hold-out, so the truth that chose the winner and
+    # the truth that reports it were partly the same observations; and it left
+    # the hold-out with no end at all. `split_origins` is the framework's,
+    # shared with the manifest runner, so the two cannot drift.
+    windows = {k: _cap(v, args.origins) for k, v in fx.split_origins(
+        ok, cfg.FORECAST_HORIZON_HOURS,
+        {"select": (SELECT_START, TEST_START),
+         "holdout": (TEST_START, TEST_END)}).items()}
     for k, v in windows.items():
         print(f"  {k:<8} {len(v):>4} origins  "
               f"{v[0]:%Y-%m-%d} -> {v[-1]:%Y-%m-%d}" if v else f"  {k}: none", flush=True)
+    if not windows["select"]:
+        raise SystemExit(
+            "no selection origin survives the split; there would be nothing "
+            "to rank ON, and ranking on the hold-out is what it forbids")
 
-    train_ref = frame[frame.analysis_time < SELECT_START]
+    # Filtered on VALID time, not on analysis time.
+    #
+    # `analysis_time < SELECT_START` keeps every observation a pre-boundary
+    # origin verified against -- 384 h, sixteen days, into the window this
+    # table then scores. That matters here more than it would elsewhere: the
+    # archive starts 2021-07-15 and the gage is out 2022-07 to 2022-10, so an
+    # early-July hour-of-year key had exactly ONE contributing year, and it
+    # was the leaked one. The "reference" was the observation, to 0.000 RMSE.
+    # Damped persistence is built FROM this table, so it was not only the
+    # scale that leaked but a candidate.
+    train_ref = reference_training_rows(frame, SELECT_START)
+    print(f"  reference  hour-of-year climatology from "
+          f"{len(train_ref):,} rows verifying before "
+          f"{SELECT_START:%Y-%m-%d}", flush=True)
     ref_fn = climatology(train_ref, cfg.TARGET)
 
     # Every architecture is scored on the SAME rows. The union of what any of
@@ -726,6 +802,12 @@ def main() -> int:
                    "into that hole -- read `rows_verified`, not the origin count"),
         "select_start": SELECT_START.strftime("%Y-%m-%d"),
         "test_start": TEST_START.strftime("%Y-%m-%d"),
+        "test_end": TEST_END.strftime("%Y-%m-%d"),
+        "test_end_reason": ("the Taildeck gage steps -2.2 degC around here "
+                            "and stops being a usable reference"),
+        "origin_rule": ("an origin is scored in a window only if its whole "
+                        f"{cfg.FORECAST_HORIZON_HOURS}h horizon verifies "
+                        "inside it, so the two windows share no observation"),
         "train_window_hours": TRAIN_WINDOW_HOURS,
         "horizon_hours": cfg.FORECAST_HORIZON_HOURS,
         "skipped_pairs": skipped,

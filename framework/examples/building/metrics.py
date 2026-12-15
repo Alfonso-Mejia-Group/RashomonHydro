@@ -69,19 +69,34 @@ peak_window_skill.kind = "prediction"
 # A different reference baseline
 # --------------------------------------------------------------------------- #
 
-def same_hour_last_week(train: pd.DataFrame, target: str,
-                        date_col: str = "timestamp"):
-    """Reference forecast: this hour, one week ago.
+def weekday_hour_mean(train: pd.DataFrame, target: str,
+                      date_col: str = "timestamp"):
+    """Reference forecast: the training mean for this (weekday, hour) cell.
 
     Guntersville uses an hour-of-year climatology, which suits a quantity
     governed by season. Building load is governed by the WEEK -- Tuesday 2pm
-    resembles last Tuesday 2pm far more than it resembles the annual mean for
-    that hour -- so climatology would be a straw man here, and a skill score
-    against a straw man is flattery.
+    resembles other Tuesday 2pms far more than it resembles the annual mean
+    for that hour -- so climatology would be a straw man here, and a skill
+    score against a straw man is flattery.
+
+    THIS WAS CALLED `same_hour_last_week`, AND IT NEVER WAS.
+
+    There is no lookback in the code below and there never has been: it keys
+    on `dayofweek * 24 + hour` and averages EVERY training row in that cell.
+    "Last week" and "the mean of all past weeks" are different baselines --
+    the first tracks a trend and carries one week's noise, the second is
+    smoother and lags a trend -- so the name named a reference the example
+    does not use, in the one place the manifest makes explicit precisely
+    because the choice matters.
+
+    It is, line for line, the same algorithm as the appliances example's
+    `weekday_hour_profile`. Two examples were presented as making different
+    reference choices while making the same one. The name now says which.
 
     Choosing the reference is a modelling decision with real consequences for
     every accuracy number downstream, which is why the manifest makes it an
-    explicit field rather than a default buried in the scorer.
+    explicit field rather than a default buried in the scorer -- and why a
+    misleading name here is a defect rather than a cosmetic one.
 
     Returns a callable mapping a frame to an array, matching the shape the
     framework's own `climatology_baseline` returns.
@@ -95,14 +110,16 @@ def same_hour_last_week(train: pd.DataFrame, target: str,
     def reference(frame: pd.DataFrame) -> np.ndarray:
         ts = pd.DatetimeIndex(frame[date_col])
         key = ts.dayofweek * 24 + ts.hour
-        # Lookback first; the weekly profile fills anything the lookback
-        # cannot reach, and the overall mean is the last resort. Each step is
-        # strictly weaker than the one before, so a gap degrades the reference
-        # rather than silently deleting the rows that depend on it.
+        # The weekly profile, then the overall mean for any cell the
+        # training window never saw. Degrading the reference is right;
+        # dropping the rows would quietly shrink the evaluation set.
+        #
+        # This comment described a THREE-step fallback beginning with a
+        # lookback. There are two steps and no lookback.
         out = pd.Series(key, index=frame.index).map(by_key)
         return out.fillna(overall).to_numpy(dtype=float)
 
     return reference
 
 
-same_hour_last_week.kind = "reference"
+weekday_hour_mean.kind = "reference"

@@ -82,7 +82,46 @@ class DataSource(Protocol):
         """Provenance for the export: source paths, retrieval dates, licence.
 
         Travels into bench.json. A result whose data cannot be identified is
-        not reproducible, whatever the code says.
+        not reproducible, whatever the code says -- so prefer something that
+        identifies the CONTENTS over something that identifies the location.
+        A path says where a file was, not what was in it, and an adapter
+        that reports four paths and `synthetic: False` has described a
+        plausible stand-in exactly as it would describe the real record.
+        `guntersville.sources` publishes a SHA-256 per file for this reason
+        (review finding M7).
+        """
+        ...
+
+    # -- optional: only an adapter that forecasts needs this ---------------- #
+
+    def forecast_frame(self) -> pd.DataFrame:
+        """The (origin x lead) frame, when the record has a forecast archive.
+
+        OPTIONAL. Implement it only to answer a manifest that declares
+        `forecast.inputs.source: adapter`, which is how a project says its
+        forecast inputs are real issued forecasts rather than the
+        observation record reindexed. Without it the runner says so and
+        scores nothing, because substituting observations would measure a
+        different and much easier problem than the manifest asked about.
+
+        One row per ``(analysis_time, lead_hour)``:
+
+            analysis_time   issue time, tz-aware
+            lead_hour       hours ahead
+            valid_time      analysis_time + lead_hour
+            <target>        the observation that verifies the row
+            <features>      the FORECAST forcing at that lead, carrying the
+                            forecast's own error -- not the observation
+            anchor_obs      the observation at analysis_time, if any
+                            architecture anchors on issue time
+
+        The runner clips to the manifest's `horizon_hours`, so returning the
+        archive's full reach is correct.
+
+        This method was read by `cli.run_forecast` and declared nowhere,
+        which is why the one manifest asking for it went unanswered for the
+        life of the file: there was no contract for an adapter author to
+        satisfy. Review finding M7.
         """
         ...
 

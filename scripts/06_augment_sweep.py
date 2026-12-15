@@ -51,6 +51,9 @@ for conv, suffix in (("storage", ""), ("free", "_free")):
         d["feature_dependent"] = [v[2] for v in vals]
     d[f"spec_total{suffix}"] = [v[3] for v in vals]
 
+# Nothing creates OUTPUT_DIR on a checkout that has never run, so
+# this used to do all its work and then fail on the write (M3).
+cfg.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 d.to_csv(cfg.OUTPUT_DIR / "rashomon_assimilation.csv", index=False)
 pd.set_option("display.width", 240)
 print("augmented sweep with specification complexity\n")

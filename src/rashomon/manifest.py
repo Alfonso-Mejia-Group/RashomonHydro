@@ -211,9 +211,23 @@ def _semantic_errors(data: dict) -> list[str]:
     w = data.get("windows", {})
     order = ["train_end", "select_end", "test_end"]
     vals = [w.get(k) for k in order]
-    if all(vals) and not (vals[0] < vals[1] < vals[2]):
-        out.append(f"windows: must be strictly increasing, got "
-                   f"{dict(zip(order, vals))}")
+    if all(vals):
+        # Compared as DATES, not as strings. Lexicographic order agrees with
+        # chronological order only for zero-padded ISO dates of equal width,
+        # which is a property of how the three examples happen to be written
+        # rather than of anything checked. `2023-9-01` sorts after
+        # `2023-10-01`, and the check that exists to catch a reversed window
+        # would have waved it through. Review finding H3.
+        import pandas as _pd
+        try:
+            ts = [_pd.Timestamp(v) for v in vals]
+        except (ValueError, TypeError):
+            out.append(f"windows: not parseable as dates, got "
+                       f"{dict(zip(order, vals))}")
+        else:
+            if not (ts[0] < ts[1] < ts[2]):
+                out.append(f"windows: must be strictly increasing, got "
+                           f"{dict(zip(order, vals))}")
 
     fc = data.get("forecast")
     if fc:

@@ -254,6 +254,19 @@ A = {
 
 
 def main() -> int:
+    # `*.docx` in .gitignore (line 23) swallowed the template, so it was
+    # never committed and this script could not run for anyone who had not
+    # downloaded the REFORMS sheet themselves (review M3). The ignore rule
+    # now has an exception for this one path, but a checkout made before
+    # that still will not have the file -- and the REFORMS sheet is someone
+    # else's document, so falling back to our own answers is better than
+    # failing.
+    if not SRC.exists():
+        print(f"  template not found: {SRC}")
+        print("   writing the answers on their own instead. For the filled")
+        print("   REFORMS sheet, put the template at the path above.")
+        return _standalone()
+
     doc = docx.Document(str(SRC))
     import re
     filled = 0
@@ -284,6 +297,39 @@ def main() -> int:
     print(f"{todo} contain author-only placeholders: "
           f"{sorted(k for k, v in A.items() if TODO in v)}")
     print(f"wrote {OUT}")
+    return 0
+
+
+def _standalone() -> int:
+    """Emit the answers without the REFORMS template.
+
+    The questions are the standard's, not ours, and are not reproduced; the
+    answers are what this project wrote, and they carry their question
+    numbers so the sheet can be followed alongside.
+    """
+    doc = docx.Document()
+    doc.add_heading("REFORMS model info sheet -- answers", level=1)
+    p = doc.add_paragraph(
+        "Answers only. The numbered questions are from the REFORMS "
+        "reporting standard and are not reproduced here; read this beside "
+        "the sheet itself.")
+    p.runs[0].font.size = Pt(9)
+    for n in sorted(A):
+        h = doc.add_paragraph()
+        r = h.add_run(f"{n})")
+        r.bold = True
+        r.font.size = Pt(10)
+        ans = doc.add_paragraph()
+        run = ans.add_run(A[n])
+        run.font.size = Pt(10)
+        if TODO in A[n]:
+            run.font.color.rgb = RGBColor(0xB4, 0x53, 0x09)
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    doc.save(str(OUT))
+    todo = sum(1 for v in A.values() if TODO in v)
+    print(f"wrote {len(A)} answers to {OUT}")
+    print(f"{todo} contain author-only placeholders: "
+          f"{sorted(k for k, v in A.items() if TODO in v)}")
     return 0
 
 

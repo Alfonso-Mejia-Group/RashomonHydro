@@ -188,12 +188,37 @@ def build_candidates(raw, inventory, model_use):
                     # ranks on. The TEST scores go in under holdout_* and are
                     # read only after the ranking is settled -- that is the
                     # whole point of keeping them apart.
+                    #
+                    # Against a reference this script NAMES, rather than one
+                    # it lets each metric pick for itself. The value is
+                    # unchanged -- `score_candidate` fell back to exactly
+                    # this, fitted on exactly this partition -- so the bench
+                    # does not move. What changes is that the choice is
+                    # stated once here instead of being made independently
+                    # inside each metric.
+                    #
+                    # That silence was a live defect elsewhere.
+                    # `drift_robustness` built its own hour-of-year
+                    # climatology and scored against it while the accuracy
+                    # metrics beside it scored against the manifest's
+                    # declared reference. Here the two happen to coincide,
+                    # because `guntersville.yaml` declares
+                    # `builtin:hour_of_year_climatology` and the fallback IS
+                    # that -- so this bench was correct by luck. On the
+                    # appliances bench, which declares a weekday-hour
+                    # profile, the same silence put a model with 0.027 skill
+                    # at 0.945 drift_robustness (review finding H1). Change
+                    # that one manifest line and this script would have
+                    # acquired the same defect without a word.
+                    ref_fn = sc.climatology_baseline(tr, cfg.TARGET)
                     m = sc.score_candidate(model, factory, tr, se, cols,
                                            cfg.TARGET, effective_dof=edf,
-                                           n_inputs=cx.distinct_sensors(cols))
+                                           n_inputs=cx.distinct_sensors(cols),
+                                           ref_fn=ref_fn)
                     held = sc.score_candidate(model, factory, tr, te, cols,
                                               cfg.TARGET, effective_dof=edf,
-                                              n_inputs=cx.distinct_sensors(cols))
+                                              n_inputs=cx.distinct_sensors(cols),
+                                              ref_fn=ref_fn)
                 except Exception as exc:                       # noqa: BLE001
                     print(f"    skip {name}|{key}: {type(exc).__name__}")
                     continue

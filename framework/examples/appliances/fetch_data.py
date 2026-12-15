@@ -45,8 +45,15 @@ DEST = _paths.data_root(_ROOT) / "data" / "external" / "appliances"
 #: Checked rather than trusted. A silently different file upstream would
 #: change every number in the example without changing a line of code, and
 #: the first sign would be a result that no longer matches the README.
+#:
+#: The digest was COMPUTED AND PRINTED here for a long time without ever
+#: being compared, which is the shape of check that reassures a reader and
+#: catches nothing: a substituted file of the same length passed. The byte
+#: count and row count were genuinely checked; the sha256 was decoration.
 EXPECTED_BYTES = 11_979_363
 EXPECTED_ROWS = 19_735
+EXPECTED_SHA256 = ("2820bf712ad0275cb18b85a05250926100d8e65eb"
+                   "b9f4d2d016ca91ea152a25d")
 
 
 def fetch(force: bool = False) -> Path:
@@ -74,10 +81,17 @@ def fetch(force: bool = False) -> Path:
     digest = hashlib.sha256(data).hexdigest()
     print(f"wrote {out}")
     print(f"  {len(data):,} bytes   sha256 {digest[:16]}...")
-    if len(data) != EXPECTED_BYTES:
-        print(f"  NOTE: expected {EXPECTED_BYTES:,} bytes. The upstream file "
-              f"has changed; the example's published numbers were produced "
-              f"from the original and may no longer match.")
+    if digest != EXPECTED_SHA256:
+        print(f"  NOTE: sha256 does not match the file the example's "
+              f"published numbers were produced from.\n"
+              f"        expected {EXPECTED_SHA256}\n"
+              f"        got      {digest}\n"
+              f"        The upstream file has changed. The example will "
+              f"still run; its tables may no longer reproduce.")
+    elif len(data) != EXPECTED_BYTES:
+        # Unreachable while the digest matches -- kept because the two
+        # declarations should not be able to disagree silently.
+        print(f"  NOTE: expected {EXPECTED_BYTES:,} bytes.")
     return out
 
 

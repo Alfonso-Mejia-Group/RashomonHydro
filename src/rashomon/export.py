@@ -140,7 +140,8 @@ def _reference_label(man, spec: str) -> str:
 def build_payload(man, ranked: pd.DataFrame, groups: dict[str, list[str]],
                   taxonomy, describe: dict | None = None,
                   extra_uses: dict | None = None,
-                  skill_floor: dict | None = None) -> dict:
+                  skill_floor: dict | None = None,
+                  acceptance_report: dict | None = None) -> dict:
     """The whole bench.json, from a manifest and one ranked run."""
     windows = {
         "train_end": man.windows.train_end,
@@ -177,6 +178,17 @@ def build_payload(man, ranked: pd.DataFrame, groups: dict[str, list[str]],
             for a in man.axes
         ],
         "acceptance_mse": (man.evaluation or {}).get("acceptance"),
+        # What the threshold above actually DID, not just what it says.
+        #
+        # The page printed "acceptance 4900 MSE" in its header beside a table
+        # of 132 candidates, every one of which missed it, because the number
+        # travelled and the verdict did not. It now travels: `empty` true is
+        # the page's instruction to say so above the table.
+        #
+        # The page re-ranks live, so -- exactly as with `accuracy_floor` --
+        # the gate has to be reapplicable client-side rather than only
+        # reported. `select_mse` rides on each candidate for that.
+        "acceptance": acceptance_report or {},
         # The page re-ranks live as the sliders move, so it computes its own
         # eligibility and cannot read the one the exporter decided. The floor
         # therefore has to travel WITH the payload rather than only be applied
@@ -184,7 +196,12 @@ def build_payload(man, ranked: pd.DataFrame, groups: dict[str, list[str]],
         "accuracy_floor": (man.evaluation or {}).get("accuracy_floor", 0.0),
         "windows": windows,
         "metrics": [
-            {"name": m.name, "axis": m.axis,
+            # `weight` rides along for the same reason `accuracy_floor` and
+            # `acceptance` do: the page recomputes the ranking on every
+            # slider move, so a weight applied only in Python is undone by
+            # the first drag. Without it the page seeded every metric at 1.0
+            # and silently disagreed with the exporter it was rendering.
+            {"name": m.name, "axis": m.axis, "weight": float(m.weight),
              "higher_is_better": m.higher_is_better,
              "native": m.native_unit_interval,
              "probabilistic_only": m.probabilistic_only,

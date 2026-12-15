@@ -35,6 +35,8 @@ from dataclasses import dataclass, asdict
 import numpy as np
 import pandas as pd
 
+from . import transforms as tfm
+
 from .models import (
     GaussprLinear,
     GaussianGLM,
@@ -82,7 +84,21 @@ def effective_dof(model, X) -> float:
         Xs = model.x_scaler_.transform(X)
         s = np.linalg.svd(Xs, compute_uv=False)
         lam = s ** 2
-        return float(np.sum(lam / (lam + model.var)))
+        # `var_`, not `var`. The declared `var` may be the string "ml",
+        # which this read instead and died on; `var_` is what fit() settled
+        # on and is always a float. The trailing underscore is the whole
+        # convention for that distinction, and reading across it is the
+        # defect. Accessed directly: on an unfitted model the line above
+        # has already raised for `x_scaler_`, so a guard here would be
+        # unreachable.
+        var = model.var_
+        # +1 for the intercept. The fit is on centred y, so the mean is
+        # fitted and unpenalised -- exactly one degree of freedom, and the
+        # centred design's eigenvalues do not carry it. Without it a linear
+        # GP was credited with spending one parameter fewer than the OLS it
+        # converges to as var -> 0, which is a transparency gain it had not
+        # made. Every other branch here already counts it (+1).
+        return float(np.sum(lam / (lam + float(var))) + 1.0)
 
     if isinstance(model, PrincipalComponentRegression):
         return float(model.pca_.n_components_ + 1)
@@ -133,24 +149,71 @@ def describe(
     )
 
 
-def distinct_sensors(feature_names) -> int:
+#: Columns that are separate readings of ONE instrument. Wind arrives as two
+#: numbers from one anemometer, and charging an operator for two devices
+#: because the vector was resolved into components measures the arithmetic,
+#: not the site. Site knowledge, hardcoded here because the reservoir
+#: pipeline predates manifests; a project with its own shared instruments
+#: supplies a `features`-kind plugin rather than editing this.
+SENSOR_ALIASES = {"U_east": "US/UD", "V_north": "US/UD"}
+
+#: A fold chases `origins` and suffixes until the name stops changing. The
+#: cap only bounds a map a caller has made cyclic; two hops is the most any
+#: shipped pipeline produces.
+_MAX_FOLD_HOPS = 8
+
+
+def distinct_sensors(feature_names, origins=None, aliases=None) -> int:
     """How many physical inputs must be kept running to serve a feature set.
 
-    Engineered features do not add operational burden -- ``TA`` and ``TA_ma``
-    both come from one thermometer -- so derived columns are folded back onto
-    their source.  This is the axis an operator cares about, and it is usually
-    smaller than the feature count.
+    Engineered features do not add operational burden -- ``TA`` and
+    ``TA_ma24r`` both come from one thermometer -- so derived columns are
+    folded back onto their source.  This is the axis an operator cares about,
+    and it is usually smaller than the feature count.
+
+    `origins` maps an engineered column to the column it was computed from,
+    and passing one -- even an EMPTY one -- switches the name rule off
+    entirely. That is the point of it. `transforms.expand` knows exactly
+    which columns it made, so when its record says a column is raw, a column
+    is raw; a site may genuinely own a sensor called ``pump_ma12r``, and
+    folding it into a ``pump`` that does not exist would invent a saving on
+    the one axis an operator reads as money.
+
+    `origins=None` means no record exists, and then the naming convention
+    this package writes is inverted instead. That is the path every feature
+    list from before `expand` existed takes, the reservoir pipeline
+    included, and it is a rule rather than a fact.
+
+    Review finding H2. This function was correct and unreachable: it stripped
+    a bare ``_ma`` suffix that nothing has been named since the window and
+    the alignment went into the tag, and the runner never called it at all --
+    it counted columns. So every moving-average variant was charged twice,
+    and on the building bench ``with_badge+ma24r`` was billed for ten sensors
+    the site does not have.
     """
+    if origins is None:
+        def fold(n):
+            return tfm.strip_engineered(n)
+    else:
+        def fold(n):
+            return origins.get(n, n)
+    alias = SENSOR_ALIASES if aliases is None else aliases
     sources = set()
     for name in feature_names:
         base = name
-        for suffix in ("_ma", "_sin", "_cos"):
-            if base.endswith(suffix):
-                base = base[: -len(suffix)]
-        if base in ("U_east", "V_north"):
-            base = "US/UD"
-        sources.add(base)
+        for _ in range(_MAX_FOLD_HOPS):
+            nxt = fold(base)
+            if nxt == base:
+                break
+            base = nxt
+        sources.add(alias.get(base, base))
     return len(sources)
+
+
+#: The calling convention the registry resolves this under. Declared on the
+#: function so a third-party replacement is written the same way -- the
+#: builtin table is a shortcut, not a privilege.
+distinct_sensors.kind = "features"
 
 
 def summarise(cards: dict[str, ComplexityCard]) -> pd.DataFrame:

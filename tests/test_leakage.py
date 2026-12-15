@@ -582,3 +582,216 @@ def test_the_automatic_search_embargoes_each_window_by_its_own_reach(split_recor
     assert sorted({test_b - se for _, se in seen}) == want, (
         f"selection edges sat {sorted({test_b - se for _, se in seen})} before "
         f"the test boundary; expected {want}")
+
+
+# --------------------------------------------------------------------------- #
+# The same question, asked of the FORECAST half (C3)
+# --------------------------------------------------------------------------- #
+#
+# A rolling-origin backtest is out of sample at every origin: the model is
+# refitted on data strictly before issue time and never sees what it is scored
+# against. That was the runner's stated reason for not splitting the origins
+# at all -- one pooled ranking over training, selection and hold-out origins
+# alike -- and it is not a reason. Being out of sample protects ONE
+# candidate's number. It does nothing about choosing the best of fifty and
+# then reporting that one's score, which is the only thing a held-out window
+# is for.
+#
+# So the probe is the C6 probe again, pointed at the forecast half: run the
+# same search against two records that differ only in the HOLD-OUT window's
+# truth, and require every ranked number to come out identical. It catches the
+# pooled ranking and the leaking reference at once -- a climatology fitted
+# over the whole record moves with the hold-out, so its skill scale does too.
+
+from rashomon import cli as _cli                           # noqa: E402
+from rashomon import manifest as _mf                       # noqa: E402
+from rashomon import registry as _reg                      # noqa: E402
+
+FC_TRAIN_END = pd.Timestamp("2021-01-01", tz=TZ)
+FC_SELECT_END = pd.Timestamp("2021-07-01", tz=TZ)
+FC_TEST_END = pd.Timestamp("2022-01-01", tz=TZ)
+FC_HORIZON = 24
+
+
+class _AnchoredDirect:
+    """A forecast architecture, reduced to the two inputs that make one.
+
+    Deliberately NOT one of the project's own: the probe is about which rows
+    the runner scores, and an architecture with opinions of its own would put
+    those opinions between the defect and the assertion.
+    """
+    name = "anchored_direct"
+    n_models = 1
+
+    def __init__(self, factory):
+        self._factory, self._m = factory, None
+
+    def needs_columns(self):
+        return ["anchor_obs"]
+
+    @staticmethod
+    def _X(f):
+        return np.column_stack([f["anchor_obs"].to_numpy(dtype="float64"),
+                                f["lead_hour"].to_numpy(dtype="float64")])
+
+    def fit(self, frame, features, target):
+        self._m = self._factory()
+        self._m.fit(self._X(frame), frame[target].to_numpy(dtype="float64"))
+        return self
+
+    def predict(self, frame, features):
+        return self._m.predict(self._X(frame))
+
+
+class _StubManifest:
+    """Everything `run_forecast` reads, and nothing else.
+
+    A real manifest would need an adapter, a data file and three axes of
+    metrics to say the one thing this test is about.
+    """
+    name = "probe"
+    target = "y"
+    units = "u"
+    timezone = TZ
+    adapter = "probe:adapter"
+    models = ("builtin:linear_family",)
+    reference: dict = {}
+    evaluation: dict = {}
+    axis_names = ("accuracy",)
+    default_weights = {"accuracy": 1.0}
+    windows = _mf.Windows(train_end=str(FC_TRAIN_END.date()),
+                          select_end=str(FC_SELECT_END.date()),
+                          test_end=str(FC_TEST_END.date()))
+
+    def __init__(self, reference_plugin="builtin:hour_of_year_climatology"):
+        self.forecast = _mf.ForecastSpec(
+            horizon_hours=FC_HORIZON,
+            architectures=("probe:anchored_direct",),
+            issue_interval_hours=24, warmup_hours=72,
+            train_window_hours=720, refit_every=8,
+            lead_bands=((0, 12), (12, 24)),
+            reference=reference_plugin)
+
+    def metrics_for_axis(self, axis):
+        return ()
+
+
+@pytest.fixture(scope="module")
+def fc_record():
+    """Two years hourly: a daily cycle, plus a walk nothing seasonal follows.
+
+    The walk is what makes the probe informative. On a purely seasonal series
+    an hour-of-year climatology is near perfect, every candidate's skill
+    clips to zero, and three of the metrics compared below are the constant
+    0.0 in both runs -- which is not the same thing as being unmoved.
+    """
+    rng = np.random.default_rng(5)
+    idx = pd.date_range("2020-01-01", periods=24 * 365 * 2, freq="h", tz=TZ)
+    h = np.arange(len(idx))
+    walk = np.cumsum(rng.normal(0, 0.08, len(idx)))
+    drive = 15 + 3 * np.sin(2 * np.pi * h / 24) + walk
+    return pd.DataFrame({"date": idx, "y": drive + rng.normal(0, 0.4, len(idx))})
+
+
+def _forecast_rows(frame, monkeypatch, *, reference="builtin:hour_of_year_climatology",
+                   ref_factory=None):
+    monkeypatch.setattr(_reg, "resolve_architecture",
+                        lambda name: _AnchoredDirect)
+    rows, _runs = _cli.run_forecast(
+        _StubManifest("" if ref_factory is not None else reference),
+        None, frame, "date", ref_factory, quiet=True, families=["GLM"])
+    return {r["model_id"]: r for r in rows}
+
+
+def _moved_the_hold_out(frame):
+    """Shift the target only AFTER the selection window closes.
+
+    Every select origin's horizon lands before `select_end` and every fit it
+    uses is strictly older still, so nothing ranked can legitimately notice.
+    """
+    out = frame.copy()
+    out.loc[out["date"] >= FC_SELECT_END, "y"] += 3.0
+    return out
+
+
+#: The only keys a different hold-out may move. `fit_seconds` is a clock.
+FC_REPORTED_ONLY_PREFIX = "holdout_"
+FC_ALLOWED = {"fit_seconds"}
+
+
+def test_a_different_hold_out_changes_nothing_the_forecast_ranking_reads(
+        fc_record, monkeypatch):
+    """THE C3 probe."""
+    a = _forecast_rows(fc_record, monkeypatch)
+    b = _forecast_rows(_moved_the_hold_out(fc_record), monkeypatch)
+
+    assert a and set(a) == set(b), "the two runs enumerated different sets"
+    moved = []
+    for mid, ra in a.items():
+        for k, v in ra.items():
+            if k.startswith(FC_REPORTED_ONLY_PREFIX) or k in FC_ALLOWED:
+                continue
+            w = b[mid].get(k)
+            # NaN first, then plain equality. Testing `v != v` as the whole
+            # answer for a float called 0.0 and 0.0 a difference.
+            same = (isinstance(w, float) and w != w
+                    if isinstance(v, float) and v != v else v == w)
+            if not same:
+                moved.append(f"{mid}.{k}: {v!r} -> {w!r}")
+    assert not moved, (
+        "these decide the forecast ranking and moved with the hold-out:\n  "
+        + "\n  ".join(moved))
+
+
+def test_the_forecast_probe_would_notice_if_the_numbers_came_from_the_hold_out(
+        fc_record, monkeypatch):
+    """The control. Without it the probe passes on a run that scored nothing."""
+    a = _forecast_rows(fc_record, monkeypatch)
+    b = _forecast_rows(_moved_the_hold_out(fc_record), monkeypatch)
+    for mid, ra in a.items():
+        assert ra["holdout_rmse"] != pytest.approx(b[mid]["holdout_rmse"]), (
+            f"{mid}: the hold-out truth moved by 3 degrees and the reported "
+            f"number did not, so this probe is measuring nothing")
+
+
+def test_a_learned_reference_is_never_shown_the_window_it_will_score(
+        fc_record, monkeypatch):
+    """The second half of C3.
+
+    An hour-of-year climatology fitted over rows it then scores is not a
+    reference, it is a lookup of the answer -- and on a thin record it is an
+    exact one. The reservoir scripts filtered their training rows on
+    `analysis_time`, which keeps everything a pre-boundary origin verified
+    against: sixteen days into the window the table went on to score.
+    """
+    seen = {}
+
+    def spy(train, target, date_col="date"):
+        seen["max"] = train[date_col].max()
+        return sc.climatology_baseline(train, target, date_col)
+
+    _forecast_rows(fc_record, monkeypatch, ref_factory=spy)
+    assert seen["max"] < FC_TRAIN_END, (
+        f"the reference was fitted on rows up to {seen['max']}, which is "
+        f"inside the window it scores")
+
+
+def test_a_reference_that_only_looks_up_still_gets_the_whole_record(
+        fc_record, monkeypatch):
+    """The other direction, and why the rule is a declaration not a blanket.
+
+    Persistence reads the observation AT the origin, known at issue time by
+    definition. Cutting its table at the training boundary would make it
+    return one constant for every later valid time -- a flat line
+    masquerading as persistence, weak enough to hand every candidate skill it
+    had not earned.
+    """
+    seen = {}
+
+    def spy(train, target, date_col="date"):
+        seen["max"] = train[date_col].max()
+        return sc.persistence_baseline(train, target, date_col)
+
+    spy.needs_full_record = True
+    _forecast_rows(fc_record, monkeypatch, ref_factory=spy)
+    assert seen["max"] == fc_record["date"].max(), "the whole record, uncut"

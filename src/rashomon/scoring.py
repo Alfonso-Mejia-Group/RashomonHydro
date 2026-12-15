@@ -26,7 +26,8 @@ from . import metrics as gm
 # --------------------------------------------------------------------------- #
 
 def climatology_baseline(train: pd.DataFrame, target: str,
-                         date_col: str = "date") -> callable:
+                         date_col: str = "date",
+                         gap_policy: str = "interpolate") -> callable:
     """Hour-of-year mean from the training record, interpolated across gaps.
 
     The honest reference for a seasonal quantity: any model that cannot beat the
@@ -51,22 +52,63 @@ def climatology_baseline(train: pd.DataFrame, target: str,
     copies before interpolating lets a gap spanning New Year fill from both
     sides rather than flat-filling off one end. The annual mean survives only
     for keys outside the observed range entirely.
+
+    `gap_policy` is the manifest's, and it is a real choice now. The schema
+    has offered `interpolate` and `overall_mean` since the manifest existed,
+    with a paragraph explaining what each does; only the first was ever
+    implemented, so a project selecting the second got the first and was told
+    nothing. `overall_mean` is the pre-correction behaviour and exists to
+    reproduce an older result -- an escape hatch that does not open is not an
+    escape hatch. Review finding H3.
     """
+    if gap_policy not in ("interpolate", "overall_mean"):
+        raise ValueError(
+            f"climatology_baseline: unknown gap_policy {gap_policy!r}; "
+            f"available: interpolate, overall_mean")
+
     key = train[date_col].dt.dayofyear * 24 + train[date_col].dt.hour
     table = train.groupby(key)[target].mean()
+    overall = float(train[target].mean())
 
     full = table.reindex(range(1, 367 * 24))
-    filled = (pd.concat([full, full, full])
-              .interpolate(method="linear", limit_direction="both")
-              .iloc[len(full):2 * len(full)])
-    filled.index = full.index
-    overall = float(train[target].mean())
+    if gap_policy == "interpolate":
+        filled = (pd.concat([full, full, full])
+                  .interpolate(method="linear", limit_direction="both")
+                  .iloc[len(full):2 * len(full)])
+        filled.index = full.index
+    else:
+        # Every uncovered key resolves to the annual mean -- the seasonal
+        # cycle deleted exactly where coverage is thinnest. On this record
+        # that inflated MSE_ref elevenfold. It is wrong, it is documented as
+        # wrong, and it is selectable because reproducing a published number
+        # is a legitimate need.
+        filled = full.fillna(overall)
 
     def predict(frame: pd.DataFrame) -> np.ndarray:
         k = frame[date_col].dt.dayofyear * 24 + frame[date_col].dt.hour
         return k.map(filled).fillna(overall).to_numpy(dtype="float64")
 
     return predict
+
+
+climatology_baseline.kind = "reference"
+
+#: A reference that LEARNS, so it must be fitted on the training partition
+#: alone. The runner enforces this by default: a reference factory is handed
+#: history ending at the training boundary unless it declares otherwise.
+#:
+#: What goes wrong when it is not. This table is an hour-of-year mean, and
+#: the reservoir record is thin at exactly the hour-of-year keys the
+#: selection window opens on -- the archive starts 2021-07-15 and the gage is
+#: out 2022-07 to 2022-10, so early-July keys had ONE contributing year. The
+#: Guntersville scripts filtered the training rows on `analysis_time`, not
+#: `valid_time`, which keeps every observation a pre-boundary origin verified
+#: against: 384 h, sixteen days, into the window the table then scores. On
+#: those rows the "reference" was the observation, exactly, and a reference
+#: with zero error hands every candidate a skill of zero where it has earned
+#: more -- or, where the table is used as a model component, hands damped
+#: persistence the answer.
+climatology_baseline.needs_full_record = False
 
 
 def skill(pred, obs, ref) -> float:
@@ -87,6 +129,65 @@ def level_skill(pred, obs, ref) -> float:
     return skill(pred, obs, ref)
 
 
+#: Error statistics `skill_vs_reference` can be asked for. A skill score is a
+#: ratio of the SAME statistic computed two ways, so the choice changes what
+#: "accuracy" means on the axis, not merely its scale: MSE weights one large
+#: error like four errors half its size and MAE does not.
+_STATISTICS = {
+    "mse": lambda p, o: gm.mse(p, o),
+    "mae": lambda p, o: float(np.nanmean(np.abs(
+        np.asarray(p, dtype="float64").ravel()
+        - np.asarray(o, dtype="float64").ravel()))),
+}
+
+
+def skill_vs_reference(pred, obs, ref, statistic: str = "mse",
+                       subset: dict = None) -> float:
+    """1 - stat/stat_ref, clipped at 0, optionally on a subset of rows.
+
+    This is what `builtin:skill_vs_reference` resolves to. It used to resolve
+    to `level_skill`, which takes no parameters at all -- while all three
+    shipped manifests declare `params: {statistic: mse}` on it and two of
+    them also declare `subset: {quantile_above: 0.9}`. The registry's own
+    docstring for the builtin promised "`subset` selects rows first". Nothing
+    read either one. Review finding H3.
+
+    `subset` supports one selector, `quantile_above`, because that is the one
+    the manifests ask for and inventing the rest would be writing an API with
+    no caller. An unknown selector RAISES rather than being ignored, which is
+    the whole point of the finding: a filter that silently does nothing turns
+    a tail metric into a duplicate of the level metric, and the two then sit
+    side by side on the same axis looking like independent evidence.
+    """
+    p = np.asarray(pred, dtype="float64").ravel()
+    o = np.asarray(obs, dtype="float64").ravel()
+    r = np.asarray(ref, dtype="float64").ravel()
+
+    if statistic not in _STATISTICS:
+        raise ValueError(
+            f"skill_vs_reference: unknown statistic {statistic!r}; "
+            f"available: {', '.join(sorted(_STATISTICS))}")
+
+    for key, value in (subset or {}).items():
+        if key != "quantile_above":
+            raise ValueError(
+                f"skill_vs_reference: unknown subset selector {key!r}; "
+                f"available: quantile_above")
+        cut = np.nanquantile(o, float(value))
+        mask = o >= cut
+        # The same floor `tail_skill` has always used. A quantile of a
+        # handful of rows is not a tail, it is an anecdote.
+        if mask.sum() < 10:
+            return np.nan
+        p, o, r = p[mask], o[mask], r[mask]
+
+    fn = _STATISTICS[statistic]
+    s_m, s_r = fn(p, o), fn(r, o)
+    if not np.isfinite(s_r) or s_r <= 0:
+        return np.nan
+    return float(np.clip(1.0 - s_m / s_r, 0.0, 1.0))
+
+
 def tail_skill(pred, obs, ref, quantile: float = 0.9) -> float:
     """Skill restricted to the upper decile of observations.
 
@@ -104,13 +205,20 @@ def tail_skill(pred, obs, ref, quantile: float = 0.9) -> float:
     return skill(p[mask], o[mask], r[mask])
 
 
-def shape_skill(pred, obs, ref, window: int = 24 * 7) -> float:
+def shape_skill(pred, obs, ref, window_hours: int = 24 * 7) -> float:
     """Agreement on peak magnitude and timing within rolling windows.
 
     Scheduling decisions -- reservoir release, unit commitment -- bind on when the
     peak arrives, not on the average level. Scored as the complement of the
     normalised peak-timing and peak-magnitude error, relative to the baseline.
+
+    The parameter was called `window` while every manifest declaring it wrote
+    `window_hours`, so the appliances bench asked for a 24-hour window and was
+    scored on 168-hour ones. Renamed rather than aliased: an alias keeps both
+    spellings alive and the next manifest picks the wrong one again. Review
+    finding H3.
     """
+    window = int(window_hours)
     o = pd.Series(np.asarray(obs, dtype="float64").ravel())
     p = pd.Series(np.asarray(pred, dtype="float64").ravel())
     r = pd.Series(np.asarray(ref, dtype="float64").ravel())
@@ -154,7 +262,21 @@ def crps_skill(model, X, obs, ref) -> float:
     # GaussprLinear.amplitude.
     sd = model.predict_sd(X, include_noise=True)
     crps_m = gm.crps_gaussian(mu, sd, obs)
-    # Baseline distribution: the reference mean with the training residual spread.
+    # Baseline distribution: the reference mean, with a spread measured on
+    # the SCORED window -- `obs` and `ref` are both the scored window here.
+    #
+    # The comment said "the training residual spread" and the code never read
+    # the training window. The difference is not cosmetic: the reference gets
+    # its spread fitted in-sample while the model's comes from a fit it made
+    # before seeing these rows, so the baseline is handed an advantage the
+    # model is denied.
+    #
+    # That bias runs AGAINST the model, which is the safe direction -- CRPS
+    # skill reported here is conservative and cannot flatter a candidate --
+    # and a probe found it moved no published number. Making the reference
+    # out-of-sample is a defensible change, but it would move every CRPS
+    # figure in the paper, so it is a decision to take deliberately rather
+    # than a comment to quietly correct in the other direction.
     ref_sd = np.full(len(obs), float(np.nanstd(np.asarray(obs) - np.asarray(ref))))
     crps_r = gm.crps_gaussian(ref, ref_sd, obs)
     if not np.isfinite(crps_r) or crps_r <= 0:
@@ -166,16 +288,66 @@ def crps_skill(model, X, obs, ref) -> float:
 # Maintainability
 # --------------------------------------------------------------------------- #
 
+#: First-month skill below which "skill retained" is not a question worth
+#: answering, and `drift_robustness` reports 0.0 rather than a ratio.
+#:
+#: A STATED CHOICE, not a measured constant, and it is load-bearing, so it is
+#: here rather than buried in a signature. The metric is a ratio, and a ratio
+#: of two numbers this small is two noise terms dividing each other: it lands
+#: near 1.0 by arithmetic and is then read as "no decay".
+#:
+#: What that was worth, measured on the shipped appliances bench: the 21
+#: candidates with any skill at all held between 0.001 and 0.044 of it, and
+#: scored a MEAN drift_robustness of 0.946, twelve of them above 0.95. The
+#: bench's own top row -- `SVR-linear - indoor_only+ma1r`, level_skill
+#: 0.001 -- carried a drift score of exactly 1.000. It retained all of
+#: nothing, and the maintainability axis paid it for the stability.
+#:
+#: 0.05 zeroes this metric for every candidate on that bench, which is a
+#: large claim and the right one: nothing there is 5% better than a
+#: weekday-hour profile, so there is no model whose decay is worth
+#: describing. It is also the conclusion the acceptance threshold reaches
+#: independently -- no candidate comes within 70% of the declared 4,900 Wh^2
+#: (see `sets.acceptance_set`). Two different gates agreeing is the reason
+#: to believe the number, not the fact that it was convenient.
+MIN_INITIAL_SKILL = 0.05
+
+
 def drift_robustness(model_factory, train, test, cols, target,
-                     date_col: str = "date", months: int = 3) -> float:
+                     date_col: str = "date", months: int = 3,
+                     min_initial_skill: float = None, ref_fn=None) -> float:
     """Skill retained per month since the last fit.
 
     Fit once at the start of the evaluation period, then score each subsequent
     month. The reported value is the ratio of the last month's skill to the
     first's -- 1.0 means no decay, which sets the retraining cadence.
+
+    NaN means NOT MEASURED and 0.0 means MEASURED AT NOTHING, and the two are
+    never interchangeable here. Everything downstream renormalises an axis
+    over the metrics that carry a value, so a NaN is an abstention that
+    redistributes the candidate's score onto its other metrics. Returning one
+    for a model that simply failed hands it that redistribution as a reward.
     """
     model = model_factory().fit(train[cols], train[target])
-    ref = climatology_baseline(train, target, date_col)
+    # The bench's OWN reference, when the caller has one.
+    #
+    # This built its own hour-of-year climatology and scored against that,
+    # while every accuracy metric on the same candidate scored against the
+    # reference the manifest declares. Two axes, two baselines, no mention
+    # of it anywhere -- so "drift_robustness 1.000" could mean "stable
+    # against a baseline this project never chose".
+    #
+    # Measured on the appliances bench, whose declared reference is a
+    # weekday-hour profile: the top candidate holds a level_skill of 0.001
+    # against that profile and a drift_robustness of exactly 1.000 against
+    # the climatology built here. The dataset is four and a half months
+    # long, so an hour-of-year climatology has barely any year to key on and
+    # is weak; beating it is easy, retaining that is easy, and the
+    # maintainability axis paid for both. This is the mechanism behind
+    # review finding H1's symptom -- a model with no skill scoring 1.0 on
+    # the axis -- and it is neither of the two paths the finding names.
+    ref = ref_fn if ref_fn is not None else climatology_baseline(
+        train, target, date_col)
     month = test[date_col].dt.tz_localize(None).dt.to_period("M")
     periods = month.unique()
     if len(periods) < 2:
@@ -188,25 +360,77 @@ def drift_robustness(model_factory, train, test, cols, target,
             continue
         scores.append(skill(model.predict(chunk[cols]), chunk[target], ref(chunk)))
     scores = [s for s in scores if np.isfinite(s)]
-    if len(scores) < 2 or scores[0] <= 0:
+    # Not measurable: fewer than two months we could score at all. The axis
+    # renormalises over the metrics that were measured, which is right --
+    # a gap in the bench must not be charged to the candidate.
+    if len(scores) < 2:
         return np.nan
+    # Measured, and the worst result there is: no skill to retain. This
+    # returned NaN too, and the two were then indistinguishable downstream.
+    #
+    # That is review finding H1, and the direction of the error is the
+    # problem: the renormalisation written to protect candidates from the
+    # BENCH's gaps was silently protecting bad candidates from their own
+    # result. A model with no skill in the first month had its maintainability
+    # axis scored on whatever else was available -- typically the column
+    # count, where fewer inputs scores better -- so being useless and small
+    # could return 1.0 on the axis. On the appliances bench that is how
+    # zero-skill models reached the top of the table.
+    #
+    # Zero, not NaN: "retains none of its skill" is a true and measured
+    # statement about a model that had none to begin with, and it is the
+    # statement an operator needs. NaN says "we did not look".
+    #
+    # The threshold is MIN_INITIAL_SKILL rather than zero, because the
+    # boundary that matters is not where the denominator changes sign but
+    # where it stops carrying information. `scores[0] <= 0` alone left the
+    # appliances bench's entire top eight untouched: every one of them had a
+    # first-month skill just above zero and a drift score just below one.
+    # `max(0.0, ...)` so that a caller lowering the floor cannot reach the
+    # division. The sign guard is not an instance of the magnitude guard, it
+    # is what keeps `scores[0]` in the denominator finite, and a parameter
+    # must not be able to switch it off -- passing -1.0 here raised
+    # ZeroDivisionError on a model that scored exactly 0.000.
+    floor = max(0.0, MIN_INITIAL_SKILL if min_initial_skill is None
+                else float(min_initial_skill))
+    if scores[0] <= floor:
+        return 0.0
     return float(np.clip(scores[-1] / scores[0], 0.0, 1.0))
 
 
-def input_loss_robustness(model, X, obs, ref) -> float:
+def input_loss_robustness(model, X, obs, ref,
+                          marginalise_when_supported: bool = True) -> float:
     """Skill retained with the worst single feed unavailable.
 
     Models that can marginalise a missing input analytically do so; the rest fall
     back to mean substitution, which is what a deployment would otherwise have to
     do. The distinction the taxonomy draws -- graceful versus silent failure -- is
     exactly this, and it is why the fallback is not hidden.
+
+    NaN means not measured -- no baseline, or a single feed, so there is no
+    worst one to drop. 0.0 means measured: the model had no skill to retain.
+    See the longer note in `drift_robustness`; conflating the two is review
+    finding H1.
     """
     base = skill(model.predict(X), obs, ref)
-    if not np.isfinite(base) or base <= 0 or X.shape[1] < 2:
+    # Not measurable: no baseline to compare against, or a single feed, so
+    # there is no "worst input lost" to take. NaN, and the axis renormalises.
+    if not np.isfinite(base) or X.shape[1] < 2:
         return np.nan
+    # Measured: nothing to lose. See the note in `drift_robustness` -- this
+    # returned NaN for the same reason and bought the same undeserved axis
+    # score (review finding H1), and the same ratio argument applies to a
+    # denominator just above zero.
+    if base <= MIN_INITIAL_SKILL:
+        return 0.0
     worst = base
     for j in range(X.shape[1]):
-        if hasattr(model, "predict_with_missing"):
+        # All three manifests declare `marginalise_when_supported: true` and
+        # none of them was read; the behaviour was unconditional. Setting it
+        # false forces the mean-substitution fallback on every model, which
+        # is what a deployment that cannot marginalise actually faces -- and
+        # it is the comparison that shows what the capability is worth.
+        if marginalise_when_supported and hasattr(model, "predict_with_missing"):
             pred, _ = model.predict_with_missing(X, missing=[X.columns[j]])
         else:
             Xd = X.copy()
@@ -279,16 +503,44 @@ def _family_name(model) -> str:
     return type(model).__name__
 
 
+def family_transparency(model) -> float:
+    """How much of this family's parameters carry physical meaning.
+
+    The first half of `structural_transparency`, on its own, for the one
+    caller that genuinely cannot have the second: a rolling-origin backtest
+    has no single fitted model to count parameters in. It is a property of
+    the FAMILY, so it needs no fit, and saying so in the name is the point
+    -- it is a different quantity from the one below and must not be mixed
+    into the same column by a silent fallback.
+    """
+    return float(np.clip(
+        _PHYSICAL_PARAMETER_SHARE.get(_family_name(model), 0.2), 0.0, 1.0))
+
+
 def structural_transparency(model, n_features: int, effective_dof: float) -> float:
-    """Physical meaning of the parameters, discounted by how many there are."""
-    share = _PHYSICAL_PARAMETER_SHARE.get(_family_name(model), 0.2)
-    if np.isfinite(effective_dof) and n_features > 0:
-        # Spending fewer effective parameters than features is a transparency
-        # gain: the fit is simpler than the design allows.
-        thrift = float(np.clip(1.0 - effective_dof / (n_features + 1), 0.0, 1.0))
-    else:
-        thrift = 0.5
-    return float(np.clip(0.6 * share + 0.4 * thrift, 0.0, 1.0))
+    """Physical meaning of the parameters, discounted by how many there are.
+
+    ABSTAINS when the effective degrees of freedom are not computable. This
+    used to substitute a thrift of 0.5, and the substitution was worth more
+    than any thrift a real model could earn: a linear SVR, whose complexity
+    the port cannot measure at all, scored 0.80, while an OLS fit -- whose
+    complexity is exactly known and exactly maximal -- scored 0.60. Not
+    knowing outranked knowing, by 0.20, on the interpretability axis. On
+    the reservoir bench 64 of 416 candidates were scored at that invented
+    0.80, including every SVR-linear, and the leader is an SVR-linear.
+
+    Review finding H5. It is the same defect as H1 wearing different
+    clothes: a measurement that did not happen was given a value instead of
+    an absence. NaN means NOT MEASURED, and the axis renormalises over the
+    metrics that were; 0.5 meant "measured, and middling", which was false.
+    """
+    if not (np.isfinite(effective_dof) and n_features > 0):
+        return float("nan")
+    # Spending fewer effective parameters than features is a transparency
+    # gain: the fit is simpler than the design allows.
+    thrift = float(np.clip(1.0 - effective_dof / (n_features + 1), 0.0, 1.0))
+    return float(np.clip(0.6 * family_transparency(model) + 0.4 * thrift,
+                         0.0, 1.0))
 
 
 def reproducibility(model) -> float:
@@ -320,14 +572,26 @@ def forecast_auditability(arch, card, n_models: int, n_features: int) -> dict:
     forecast half -- which is where it is normalised -- and not across halves.
 
     AN ARCHITECTURE THAT FITS NOTHING gets no value from its card. The runner
-    crosses every architecture with every learner, so `Ridge/persistence` and
-    `Huber/persistence` exist and are the same model: persistence ignores the
-    learner entirely, and on the building example all eleven scored an
-    identical 44.879 RMSE. Reading the card would hand them eleven different
-    auditability scores for one model, and credit a zero-parameter rule with
-    Ridge's transparency. `n_models == 0` is the architecture saying it fits
-    nothing; such an architecture may DECLARE its own constants, and the
-    framework will not invent them on its behalf.
+    used to cross every architecture with every learner unconditionally, so
+    `Ridge/persistence` and `Huber/persistence` both existed and were the
+    same model: persistence ignores the learner entirely, and on the building
+    example all eleven scored an identical 44.879 RMSE. Reading the card
+    would have handed them eleven different auditability scores for one
+    model, and credited a zero-parameter rule with Ridge's transparency.
+    `n_models == 0` is the architecture saying it fits nothing; such an
+    architecture may DECLARE its own constants, and the framework will not
+    invent them on its behalf.
+
+    Those eleven rows are now one: `cli.run_forecast` MEASURES whether an
+    architecture ever called the factory it was handed and scores it once if
+    it did not (review finding M6). This guard is no longer the only thing
+    standing between a flat line and Ridge's transparency, and it is kept for
+    the case it was always the wrong shape to catch: `n_models` is a
+    DECLARATION, and an architecture that fits something of its own making
+    can declare 0 while reading its card, or declare 1 while reading nothing.
+    The runner's measurement decides, and it now passes `card=None` wherever
+    the run proved the card went unread -- so where the two disagree, the
+    fact wins and the run says which was which.
 
     OPERATIONAL TRANSPARENCY IS DISCOUNTED BY HOW MANY MODELS YOU OPERATE.
     The idea is Guntersville's forecast exporter's, and it is right: an
@@ -338,7 +602,13 @@ def forecast_auditability(arch, card, n_models: int, n_features: int) -> dict:
     reach the question a reader is actually asking.
     """
     def _transparency(m):
-        base = structural_transparency(m, n_features, float("nan"))
+        # The family term, asked for by name. This called
+        # `structural_transparency` with a NaN dof and relied on its
+        # fallback, so the half's values carried a constant +0.2 that no
+        # model had earned -- and because the discount below is
+        # MULTIPLICATIVE, that constant did not cancel: it reordered
+        # candidates whose `n_models` differ.
+        base = family_transparency(m)
         if n_models <= 1:
             return base
         return base * (0.5 if n_models <= 16 else 0.25)
@@ -364,9 +634,35 @@ def forecast_auditability(arch, card, n_models: int, n_features: int) -> dict:
 # Bundle
 # --------------------------------------------------------------------------- #
 
+def call_metric(kind: str, fn, kwargs: dict, ctx: dict):
+    """One declared metric, called by the convention its `kind` names.
+
+    The kinds are calling conventions, and until review finding H3 none of
+    them was load-bearing: every builtin was invoked from a hardcoded list in
+    `score_candidate`, so a `kind` that did not match its function produced
+    no error anywhere. Four of eleven did not match.
+
+    `features` is deliberately absent. It is dispatched by the runner, which
+    holds the provenance map recording which engineered column came from
+    which sensor; this function sees a column list and would have to guess.
+    See `complexity.distinct_sensors`.
+    """
+    if kind == "prediction":
+        return fn(ctx["pred"], ctx["obs"], ctx["ref"], **kwargs)
+    if kind == "model":
+        return fn(ctx["model"], ctx["X"], ctx["obs"], ctx["ref"], **kwargs)
+    if kind == "refit":
+        return fn(ctx["model_factory"], ctx["train"], ctx["test"],
+                  ctx["cols"], ctx["target"], ctx["date_col"],
+                  ref_fn=ctx["ref_fn"], **kwargs)
+    if kind == "attribution":
+        return fn(ctx["model"], ctx["X"], ctx["background"], **kwargs)
+    raise ValueError(f"score_candidate cannot dispatch metric kind {kind!r}")
+
+
 def score_candidate(model, model_factory, train, test, cols, target,
                     date_col: str = "date", effective_dof: float = np.nan,
-                    n_inputs: int = None, ref_fn=None) -> dict:
+                    n_inputs: int = None, ref_fn=None, specs=None) -> dict:
     """Every taxonomy metric for one fitted candidate, plus gate inputs.
 
     `ref_fn` is the reference baseline, as a callable from frame to array.
@@ -376,6 +672,26 @@ def score_candidate(model, model_factory, train, test, cols, target,
     The manifest makes this an explicit field precisely because every accuracy
     number downstream is a ratio against it: a reference chosen badly does not
     make the scores wrong, it makes them flattering, which is harder to see.
+
+    `specs` is what the MANIFEST declared: an iterable of
+    `(name, kind, callable, kwargs)`. Each is computed by its own convention
+    with its own declared parameters, and anything the manifest did not
+    declare falls back to the standard bundle below.
+
+    Passing None keeps the historical behaviour exactly -- the whole bundle,
+    every parameter at its default -- which is the path `scripts/11` takes
+    and the reason the reservoir numbers do not move.
+
+    WHY THIS EXISTS. The bundle used to be the only truth. A manifest naming
+    `builtin:shape_skill` with `params: {window_hours: 24}` got
+    `shape_skill(pred, obs, ref)` at a 168-hour window, because the plugin
+    name and its parameters reached the payload and the page and never
+    reached a call. Configuration that looks like a control and operates
+    nothing is worse than no configuration at all. Review finding H3.
+
+    Each declared metric is computed ONCE: the bundle fills only what the
+    manifest left out. `drift_robustness` refits a model per month, so
+    computing it twice to honour a parameter would have been a real cost.
     """
     if ref_fn is None:
         ref_fn = climatology_baseline(train, target, date_col)
@@ -386,32 +702,64 @@ def score_candidate(model, model_factory, train, test, cols, target,
     pred = model.predict(Xte)
     runtime = (time.perf_counter() - t0) / max(len(Xte), 1) * 24  # per 24-step run
 
-    return {
+    out: dict = {}
+    if specs:
+        ctx = {"pred": pred, "obs": yte, "ref": ref_te, "model": model,
+               "X": Xte, "model_factory": model_factory, "train": train,
+               "test": test, "cols": cols, "target": target,
+               "date_col": date_col, "ref_fn": ref_fn,
+               "background": train[cols]}
+        for name, kind, fn, kwargs in specs:
+            if fn is None or kind in ("assigned", "reference", "features"):
+                continue
+            # A plugin that raises ABSTAINS rather than killing the run, and
+            # NaN here means exactly what it means everywhere else: not
+            # measured. The alternative is one bad third-party metric ending
+            # an eight-hour sweep at candidate 300 (review finding H1 on why
+            # the distinction matters).
+            try:
+                out[name] = call_metric(kind, fn, dict(kwargs or {}), ctx)
+            except Exception:
+                out[name] = np.nan
+
+    # The standard bundle, as thunks, so nothing the manifest already
+    # declared is computed a second time.
+    bundle = {
         # accuracy
-        "level_skill": level_skill(pred, yte, ref_te),
-        "shape_skill": shape_skill(pred, yte, ref_te),
-        "tail_skill": tail_skill(pred, yte, ref_te),
-        "crps_skill": crps_skill(model, Xte, yte, ref_te),
+        "level_skill": lambda: level_skill(pred, yte, ref_te),
+        "shape_skill": lambda: shape_skill(pred, yte, ref_te),
+        "tail_skill": lambda: tail_skill(pred, yte, ref_te),
+        "crps_skill": lambda: crps_skill(model, Xte, yte, ref_te),
         # Honesty of the stated uncertainty, kept separate from CRPS:
         # CRPS mixes calibration with sharpness, so a model can trade a
         # dishonest interval for a tight one and come out level.
-        "interval_calibration": interval_calibration(model, Xte, yte, ref_te),
-        "measured_coverage": measured_coverage(model, Xte, yte),
+        "interval_calibration": lambda: interval_calibration(
+            model, Xte, yte, ref_te),
+        "measured_coverage": lambda: measured_coverage(model, Xte, yte),
         # maintainability
-        "drift_robustness": drift_robustness(model_factory, train, test, cols,
-                                             target, date_col),
-        "input_loss_robustness": input_loss_robustness(model, Xte, yte, ref_te),
-        "dependency_surface": int(n_inputs if n_inputs is not None else len(cols)),
+        "drift_robustness": lambda: drift_robustness(
+            model_factory, train, test, cols, target, date_col, ref_fn=ref_fn),
+        "input_loss_robustness": lambda: input_loss_robustness(
+            model, Xte, yte, ref_te),
+        "dependency_surface": lambda: int(
+            n_inputs if n_inputs is not None else len(cols)),
         # interpretability
-        "feature_attribution": feature_attribution(model, Xte, train[cols]),
-        "structural_transparency": structural_transparency(
+        "feature_attribution": lambda: feature_attribution(
+            model, Xte, train[cols]),
+        "structural_transparency": lambda: structural_transparency(
             model, len(cols), effective_dof),
-        "reproducibility": reproducibility(model),
-        # gate inputs
-        "runtime_seconds": float(runtime),
-        "is_probabilistic": hasattr(model, "predict_sd"),
-        "inputs_available": True,
+        "reproducibility": lambda: reproducibility(model),
     }
+    for name, make in bundle.items():
+        if name not in out:
+            out[name] = make()
+
+    # Gate inputs, never manifest-declared and never overridable: they decide
+    # whether a candidate is ranked at all, which is not a metric's business.
+    out["runtime_seconds"] = float(runtime)
+    out["is_probabilistic"] = hasattr(model, "predict_sd")
+    out["inputs_available"] = True
+    return out
 
 
 def persistence_baseline(train: pd.DataFrame, target: str,
@@ -473,6 +821,23 @@ def persistence_baseline(train: pd.DataFrame, target: str,
 
 persistence_baseline.kind = "reference"
 
+#: The exception, and the reason the flag exists rather than a blanket rule.
+#:
+#: Persistence does not learn; it looks up the observation at the ORIGIN,
+#: which is known at issue time by definition. Restricting its table to the
+#: training partition would not remove a leak -- there is none to remove --
+#: it would make the reference return one constant for every valid time after
+#: the training boundary: a flat line masquerading as persistence, weak
+#: enough to hand every candidate skill it had not earned. That exact
+#: mistake scored a persistence ARCHITECTURE at 0.052 against a persistence
+#: REFERENCE, where zero is the only honest answer (test_forecast_runner).
+#:
+#: A third-party reference that declares this is making the same claim: that
+#: it reads only what was observable at each row's issue time. The default is
+#: False because a reference that learns is the common case and the unsafe
+#: one, and a default must fail towards the safe side.
+persistence_baseline.needs_full_record = True
+
 
 def skill_floor(train: pd.DataFrame, test: pd.DataFrame, target: str,
                 reference: np.ndarray, date_col: str = "date") -> dict:
@@ -527,7 +892,13 @@ def skill_floor(train: pd.DataFrame, test: pd.DataFrame, target: str,
     }
 
 
-def interval_calibration(model, X, obs, ref=None, nominal: float = 0.95,
+# The nominal levels the reliability curve is read at: 0.05 to 0.95.
+# Symmetric about 0.5, so a band that covers everything and a band that
+# covers nothing are equally far from honest and both score zero.
+CALIBRATION_LEVELS = tuple(round(0.05 * i, 2) for i in range(1, 20))
+
+
+def interval_calibration(model, X, obs, ref=None, levels=None,
                          include_noise: bool = True) -> float:
     """Does the model's stated uncertainty match its actual errors?
 
@@ -542,10 +913,30 @@ def interval_calibration(model, X, obs, ref=None, nominal: float = 0.95,
     number, so a model can trade a dishonest interval for a tight one and
     come out level. This measures only the honesty.
 
-    Returns 1 at perfect calibration, falling linearly to 0 as measured
-    coverage departs from nominal. Both directions are penalised: an
-    interval that covers everything has told the reader nothing, and is a
-    different failure from one that covers half, not a lesser one.
+    Returns 1 at perfect calibration, falling linearly to 0 as the model's
+    stated uncertainty departs from its actual errors. Both directions are
+    penalised: an interval that covers everything has told the reader
+    nothing, and is a different failure from one that covers half, not a
+    lesser one.
+
+    READ AT MANY LEVELS, BECAUSE ONE LEVEL SATURATES. This scored coverage
+    at a single nominal level, and coverage at one level cannot see past
+    the point where a band covers everything. A band twice too wide and a
+    band a thousand times too wide both cover 100% of the window, so they
+    received the same score -- and that score was 0.947, because the whole
+    over-wide failure mode had to fit in the 0.05 of coverage that lies
+    above a nominal of 0.95. Every over-wide band, however absurd, scored
+    in the top 5% of the scale, and one 1000x too wide beat a band 20% too
+    narrow. The band that is useless outranked the band that is merely
+    wrong.
+
+    A band that is honest at 95% is also honest at 50% and at 10%, and an
+    over-wide one fails those at once: a band twice too wide covers 20% of
+    the window at a nominal 10%, not 10%. So the score is the mean absolute
+    distance between the coverage curve and the diagonal, over
+    `CALIBRATION_LEVELS`. The question the metric asks did not change; it
+    is asked at nineteen levels instead of one, which is what makes the
+    answer informative where it used to saturate.
 
     MEASURE THE BAND THAT MAKES THE CLAIM. `include_noise` defaults True.
     A 95% band is a statement about where the next OBSERVATION falls, and
@@ -590,20 +981,32 @@ def interval_calibration(model, X, obs, ref=None, nominal: float = 0.95,
     if m.sum() < 30:
         return float("nan")
 
-    z = 1.959963984540054                      # two-sided 95%
-    if abs(nominal - 0.95) > 1e-9:
-        from scipy.stats import norm as _norm
-        z = float(_norm.ppf(0.5 + nominal / 2.0))
-    hit = np.abs(y[m] - mu[m]) <= z * sd[m]
-    covered = float(hit.mean())
+    ls = np.asarray(CALIBRATION_LEVELS if levels is None else levels,
+                    dtype="float64").ravel()
+    if ls.size == 0 or np.any((ls <= 0.0) | (ls >= 1.0)):
+        raise ValueError(
+            "levels must be nominal coverages strictly between 0 and 1; "
+            f"got {list(np.asarray(levels).ravel())!r}")
 
-    # Linear in the coverage error, normalised by the larger distance to an
-    # endpoint so the two directions are comparable: at nominal 0.95 there
-    # is 0.95 of room below and 0.05 above, and dividing by a single
-    # constant would make over-wide intervals look catastrophic and
-    # overconfident ones look mild.
-    room = max(nominal, 1.0 - nominal)
-    return float(np.clip(1.0 - abs(covered - nominal) / room, 0.0, 1.0))
+    # The standardised residual. Dividing by each row's own sd is what lets
+    # a model with a varying band be scored at all: the question is whether
+    # the claim is honest row by row, not whether one average width is.
+    zres = np.abs((y[m] - mu[m]) / sd[m])
+
+    # A band of +/- k*sd is read as a central interval under the normal the
+    # model's `predict_sd` implies. That assumption was already here, as the
+    # hardcoded 1.96 for 95%; it is simply load-bearing at more than one
+    # level now, so it is stated rather than embedded in a constant.
+    from scipy.stats import norm as _norm
+    crit = _norm.ppf(0.5 + ls / 2.0)
+    cov = (zres[None, :] <= crit[:, None]).mean(axis=1)
+
+    # Mean absolute reliability error. A band that covers everything sits at
+    # mean(1 - p) from honest, one that covers nothing at mean(p); for the
+    # default symmetric grid both are 0.5, so both failure modes reach zero.
+    dev = float(np.mean(np.abs(cov - ls)))
+    worst = max(float(np.mean(ls)), float(np.mean(1.0 - ls)))
+    return float(np.clip(1.0 - dev / worst, 0.0, 1.0))
 
 
 interval_calibration.kind = "model"
@@ -634,4 +1037,15 @@ def measured_coverage(model, X, obs, nominal: float = 0.95,
     m = np.isfinite(sd) & np.isfinite(mu) & np.isfinite(y) & (sd > 0)
     if m.sum() < 30:
         return float("nan")
-    return float((np.abs(y[m] - mu[m]) <= 1.959963984540054 * sd[m]).mean())
+    # Honour the nominal that was asked for. This took `nominal` and then
+    # measured 95% regardless, so a manifest asking for an 80% band was told
+    # how often the 95% one covered -- a number that is not wrong, just an
+    # answer to a different question, reported under the name of the one
+    # that was asked. Latent only because nothing could pass the argument
+    # until builtin metric params started reaching their plugins.
+    if abs(nominal - 0.95) <= 1e-9:
+        z = 1.959963984540054
+    else:
+        from scipy.stats import norm as _norm
+        z = float(_norm.ppf(0.5 + nominal / 2.0))
+    return float((np.abs(y[m] - mu[m]) <= z * sd[m]).mean())

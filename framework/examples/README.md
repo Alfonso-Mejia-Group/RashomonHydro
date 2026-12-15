@@ -16,9 +16,10 @@ Check they all still hold together, in seconds and without fitting anything:
 python framework/verify_examples.py
 ```
 
-No command above names a domain. `run_manifest.py` imports no example: it
-reads a manifest, resolves whatever adapter, metrics and reference that
-manifest names, and ranks what comes back.
+No command above names a domain. The runner -- `src/rashomon/cli.py`, which
+is what every command above invokes -- imports no example: it reads a
+manifest, resolves whatever adapter, metrics and reference that manifest
+names, and ranks what comes back.
 
 ## Why there are two
 
@@ -37,7 +38,7 @@ care about:
 | step | hourly | hourly | **10 minutes** |
 | **axis names** | accuracy / maintainability / interpretability | accuracy / **operating_cost** / **auditability** | accuracy / **sensor_burden** / **explainability** |
 | axis weights | .333 / .333 / .333 | .40 / .35 / .25 | .40 / .35 / .25 |
-| reference | hour-of-year climatology | same hour, last week | weekday-hour profile |
+| reference | hour-of-year climatology | weekday-hour mean | weekday-hour mean (*same algorithm*) |
 | a metric | all builtin | one by **import path** | all builtin |
 | adapter | wraps existing loaders | protocol only | protocol only |
 | data | real, 4 years, ours | synthetic, generated | **real, public, someone else's** |
@@ -58,8 +59,15 @@ approach survives contact with data nobody designed.
 written out in `building/sources.py`, so there is a fact of the matter about
 which inputs are real, which are decoys, and which sensor changes meaning
 partway through. That lets the example be checked rather than admired. It is
-synthetic for three reasons: it ships (real building metering rarely may), it
-runs in under a minute, and nothing else can give a known ground truth.
+synthetic for three reasons: it ships (real building metering rarely may),
+it is cheap enough to re-run, and nothing else can give a known ground truth.
+
+"Cheap" is relative: the full building example took **1 h 57 min** measured
+end to end on an ordinary laptop, not the "under a minute" this line claimed
+for most of the project's life. The minute was the manifest CHECK
+(`verify_examples.py`), which fits nothing; somebody read it as the example.
+A reader who budgets a minute and meets two hours stops trusting the page,
+so the number is now the measured one.
 
 **Appliances** is the one a sceptic can reproduce without asking us for
 anything. It is someone else's data, under CC BY 4.0, shaped by someone
@@ -81,7 +89,19 @@ None of the three covers for the others.
 
 Held-out window April 20 to May 27, with the manifest's moving averages
 applied and its embargo enforced. The headline is a negative result and is
-reported as one:
+reported as one.
+
+> **The figures in this section have not been re-measured since the ranking
+> fix.** They were produced before candidates were ranked on the selection
+> window rather than the window the verdicts are read from, and the review
+> found they no longer reproduce. They are left in place, marked, rather
+> than deleted (which would hide what the example is for) or silently
+> refreshed from a run that has not happened. The example takes about two
+> hours; the numbers return with the next full regeneration.
+>
+> The DIRECTION of both results — that almost nothing beats the weekly
+> average, and that the decoys are declined — is not in doubt. The decimals
+> are.
 
 | | RMSE |
 |---|---|
@@ -125,7 +145,7 @@ The weights are an input, not a detail.
 
 ## Transformations and the embargo
 
-`run_manifest.py` applies each manifest's `moving_average_hours` and
+`cli.py` applies each manifest's `moving_average_hours` and
 `alignment`, expanding every feature set into one variant per combination
 and keeping the untransformed original, because "no smoothing" is a real
 candidate.
@@ -165,13 +185,21 @@ python framework/test_embargo.py
    path, as `building.yaml` does for `peak_window_skill`. No packaging, no
    entry point, no installation step.
 
-## What `run_manifest.py` does not do
+## What `cli.py` does not do
 
-It is the core loop: fit one model per (feature set, family), score on the
-held-out window, rank. It does **not** run the hyperparameter search, the
-bootstrap, the forecast half, or the dashboard export — those remain wired to
-the reservoir example.
+It is the core loop: fit one model per (feature set, family), **rank on the
+selection window**, and report the held-out window as a verdict on that
+choice.
 
-That boundary is drawn where it is on purpose. The core loop is the part that
-has to be general for the framework's claim to mean anything, so it is the
-part that is general first. The rest is work, not doubt.
+It **does** run the bootstrap, the forecast half (for any adapter offering
+`forecast_frame`), and the dashboard export (`--export`). It does **not** run
+the hyperparameter search, which is still wired to the reservoir example.
+
+This section used to claim the bootstrap, the forecast half and the export
+were all reservoir-only, and that ranking happened on the held-out window.
+All four claims were true once. None of them survived the code that followed
+them, and nothing reread the paragraph.
+
+That remaining boundary is drawn where it is on purpose. The core loop is the
+part that has to be general for the framework's claim to mean anything, so it
+is the part that is general first. The rest is work, not doubt.

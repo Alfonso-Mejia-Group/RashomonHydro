@@ -47,9 +47,31 @@
       return v > floor;
     };
 
+    // The manifest's acceptance threshold -- the Rashomon set.
+    //
+    // Here for the same reason the floor is: the page re-ranks on every
+    // slider move and recomputes its own eligibility, so a gate applied only
+    // in Python is undone by the first drag of a weight.
+    //
+    // `applied` is false when nothing met the threshold. The exporter made
+    // that call once, against the whole field, and the page honours it
+    // rather than re-deciding -- excluding all 132 rows would render an
+    // empty table, which reads as a broken page rather than as the finding
+    // it is. 90-main.js says so above the table instead.
+    const acc = (B.DATA.acceptance || {});
+    const meets = c => {
+      if (!acc.applied || acc.acceptance === null
+          || acc.acceptance === undefined) return true;
+      const v = c[acc.loss_col || "select_mse"];
+      // Never measured is not a failure, matching the floor above and
+      // `sets.acceptance_set`.
+      if (v === undefined || v === null || !isFinite(v)) return true;
+      return v <= acc.acceptance;
+    };
+
     const eligible = pool.filter(c =>
       (B.state.out === "probabilistic" ? c.is_probabilistic === true : true)
-      && skilled(c));
+      && skilled(c) && meets(c));
     const basis = eligible.length ? eligible : pool;
 
     // Per-metric normalisation. Skill scores keep their native scale; counts are
@@ -78,9 +100,15 @@
         // Missing is missing, whether nobody has it or only this candidate
         // does. 0.5 is not neutral, it is a claim of "average": a candidate
         // that would have scored 0.9 is penalised by it and one that would
-        // have scored 0.1 is rewarded, neither for any reason. On this
-        // bench drift_robustness is unavailable for 46% of candidates, so
-        // the number it replaced was most of an axis for most of the field.
+        // have scored 0.1 is rewarded, neither for any reason. When this
+        // was written drift_robustness was unavailable for 46% of the
+        // reservoir field, so the number it replaced was most of an axis
+        // for most of the bench. It is now 0%: review finding H1 showed
+        // that most of those were not missing at all, they were models
+        // that retained no skill and said nothing rather than zero
+        // (PORTING_NOTES 37). The guard stays -- a metric genuinely
+        // unmeasurable for one candidate is still the common case on a
+        // bench that mixes probabilistic and point models.
         //
         // The axis average below renormalises over the metrics a candidate
         // actually has, so nothing is dropped -- which is what the 0.5 was
@@ -141,7 +169,8 @@
       const hasSkill = skilled(c);
       const emitsRequired = B.state.out === "probabilistic"
         ? c.is_probabilistic === true : true;
-      const ok = emitsRequired && hasSkill && overall !== null;
+      const inSet = meets(c);
+      const ok = emitsRequired && hasSkill && inSet && overall !== null;
       return {
         c, ms, axisScores,
         overall: ok ? overall : null,
@@ -155,8 +184,10 @@
           ? "emit no predictive distribution"
           : !hasSkill
             ? ("score no better than the reference (" + B.fmt(floor, 2) + " floor)")
-            : overall === null
-              ? "have no declared metric that could be measured" : ""
+            : !inSet
+              ? ("miss the declared acceptance (" + B.fmt(acc.acceptance, 1) + ")")
+              : overall === null
+                ? "have no declared metric that could be measured" : ""
       };
     });
 

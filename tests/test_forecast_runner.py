@@ -18,6 +18,8 @@ only honest answer.
 """
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -293,8 +295,11 @@ def test_an_architecture_that_fits_nothing_gets_nothing_from_the_card():
     """
     from rashomon.scoring import forecast_auditability as _forecast_auditability
     out = _forecast_auditability(_Arch(n_models=0), _ridge_card(), 0, 8)
-    assert out["reproducibility"] != out["reproducibility"], "NaN, not a guess"
-    assert out["structural_transparency"] != out["structural_transparency"]
+    # `x != x` is the NaN idiom and it worked, but it reads as a mistake and
+    # scans as one (review M1). NaN is the whole claim here -- an abstention,
+    # not a score -- so it is worth saying in words.
+    assert math.isnan(out["reproducibility"]), "NaN, not a guess"
+    assert math.isnan(out["structural_transparency"])
 
 
 def test_crossing_one_rule_with_two_learners_scores_it_identically():
@@ -360,3 +365,83 @@ def test_transparency_is_discounted_by_how_many_models_you_operate():
     assert few["structural_transparency"] > many["structural_transparency"]
     assert one["reproducibility"] == many["reproducibility"], (
         "replication does not make a deterministic learner less reproducible")
+
+
+# --------------------------------------------------------------------------- #
+# Which origins belong to which window (C3)
+# --------------------------------------------------------------------------- #
+#
+# A rolling-origin backtest is out of sample at every origin, and that was
+# taken -- here and in the Guntersville scripts -- as a reason not to split the
+# origins at all. It is not one. Being out of sample protects ONE candidate's
+# number; it says nothing about picking the best of fifty and then quoting that
+# one's score. These pin the rule that replaced it.
+
+
+def _origins(start="2023-01-01", days=120, every=6):
+    idx = pd.date_range(start, periods=days * 24, freq="h", tz=TZ)
+    return [t for t in idx if t.hour % every == 0]
+
+
+def test_an_origin_joins_a_window_only_if_its_whole_horizon_lands_in_it():
+    """Membership by issue time alone lets the ranked window reach forward."""
+    o = _origins()
+    lo = pd.Timestamp("2023-02-01", tz=TZ)
+    hi = pd.Timestamp("2023-03-01", tz=TZ)
+    got = fx.split_origins(o, 48, {"w": (lo, hi)})["w"]
+    assert got
+    assert min(got) >= lo
+    # Strictly before: the windows are half-open, so an hour landing exactly
+    # on `hi` is the next window's first hour, not this one's last.
+    assert max(got) + pd.Timedelta(hours=48) < hi
+
+
+def test_the_two_windows_share_no_verifying_hour():
+    """THE point of the rule.
+
+    At a long horizon the last origins of the selection window verify well
+    inside the hold-out, so the truth that chose the winner and the truth that
+    reports it are partly the same observations. Ranking is then measured, in
+    part, on the block it is held out from.
+    """
+    cut = pd.Timestamp("2023-03-01", tz=TZ)
+    win = fx.split_origins(
+        _origins(), 72,
+        {"select": (pd.Timestamp("2023-01-15", tz=TZ), cut),
+         "holdout": (cut, pd.Timestamp("2023-04-15", tz=TZ))})
+    assert win["select"] and win["holdout"]
+    reach = pd.Timedelta(hours=72)
+    assert max(win["select"]) + reach <= cut <= min(win["holdout"])
+
+
+def test_the_hold_out_gets_an_upper_bound_it_never_had():
+    """`t >= TEST_START` alone ran sixteen days past the end of the record's
+    usable part, verifying against a gage the project documents as broken."""
+    o = _origins()
+    end = pd.Timestamp("2023-03-01", tz=TZ)
+    unbounded = [t for t in o if t >= pd.Timestamp("2023-02-01", tz=TZ)]
+    got = fx.split_origins(o, 96, {"w": (pd.Timestamp("2023-02-01", tz=TZ),
+                                         end)})["w"]
+    assert len(got) < len(unbounded)
+    assert all(t + pd.Timedelta(hours=96) < end for t in got)
+
+
+def test_a_window_too_narrow_for_one_horizon_comes_back_empty():
+    """Empty, not full. A silently unbounded window is how this got missed."""
+    o = _origins()
+    got = fx.split_origins(o, 24 * 30, {"w": (
+        pd.Timestamp("2023-02-01", tz=TZ),
+        pd.Timestamp("2023-02-10", tz=TZ))})["w"]
+    assert got == []
+
+
+def test_an_open_bound_is_honoured_on_either_side():
+    o = _origins()
+    win = fx.split_origins(o, 24, {"from": (pd.Timestamp("2023-03-01", tz=TZ),
+                                            None),
+                                   "until": (None,
+                                             pd.Timestamp("2023-02-01", tz=TZ))})
+    assert min(win["from"]) >= pd.Timestamp("2023-03-01", tz=TZ)
+    assert max(win["from"]) == max(o)
+    assert max(win["until"]) + pd.Timedelta(hours=24) < pd.Timestamp(
+        "2023-02-01", tz=TZ)

@@ -2,7 +2,7 @@
 
     python framework/verify_examples.py
 
-`run_manifest.py` proves the framework runs, and takes minutes. This proves
+`rashomon.cli` proves the framework runs, and takes hours. This proves
 the parts still CONNECT, and takes seconds: every manifest validates, every
 adapter satisfies the protocol, every metric and model plugin resolves, and
 every feature group names columns that exist.
@@ -66,12 +66,34 @@ def verify(path: Path) -> tuple[int, int]:
     for spec in man.metrics:
         try:
             d = reg.resolve_metric(spec.plugin)
-            if d["kind"] not in ("prediction", "model", "assigned", "reference"):
+            if d["kind"] not in reg.METRIC_KINDS:
                 bad.append(f"{spec.name}: odd kind {d['kind']!r}")
         except Exception as e:                           # noqa: BLE001
             bad.append(f"{spec.name}: {e}")
     failures += not check(f"all {len(man.metrics)} metrics resolve",
                           not bad, "; ".join(bad))
+
+    # -- and every parameter it is given is one it can take ---------------- #
+    #
+    # Resolving a plugin says the name is real. It says nothing about the
+    # arguments the manifest hands it, and for a long time nothing did:
+    # every shipped manifest declared parameters that did not match the
+    # signature they were declared on, and the mismatch was invisible
+    # because the values never reached a call. Checking it here means a
+    # manifest cannot ship in that state again.
+    pbad = []
+    for spec in man.metrics:
+        try:
+            pbad.extend(reg.metric_param_errors(spec.name, spec.plugin,
+                                                spec.params))
+        except Exception as e:                           # noqa: BLE001
+            pbad.append(f"{spec.name}: {e}")
+    declared = sum(1 for s in man.metrics if reg.metric_kwargs(s.params))
+    failures += not check(
+        f"metric parameters match their signatures",
+        not pbad,
+        "; ".join(pbad) if pbad
+        else f"{declared} metric(s) declare parameters")
 
     custom = [s for s in man.metrics if not s.plugin.startswith("builtin:")]
     check("uses a non-builtin metric", True,
@@ -97,7 +119,11 @@ def verify(path: Path) -> tuple[int, int]:
     # -- adapter -------------------------------------------------------------- #
     try:
         src = reg.resolve_datasource(man.adapter, man.adapter_params)
-    except Exception as e:                               # noqa: BLE001
+    except (Exception, SystemExit) as e:                 # noqa: BLE001
+        if man.name in OPTIONAL_DATA:
+            print("  SKIP  adapter -- data not present here "
+                  f"({type(e).__name__})")
+            return failures, skipped + 1
         failures += not check("adapter imports", False, f"{man.adapter}: {e}")
         return failures, skipped
     missing = [m for m in ("load", "feature_groups", "describe")
@@ -108,7 +134,16 @@ def verify(path: Path) -> tuple[int, int]:
     # -- the data itself ------------------------------------------------------ #
     try:
         frame = src.load()
-    except Exception as e:                               # noqa: BLE001
+    except (Exception, SystemExit) as e:                 # noqa: BLE001
+        # SystemExit is the point. An adapter announces absent data by
+        # raising it, so the CLI stops with a sentence instead of a
+        # traceback -- but SystemExit derives from BaseException precisely
+        # so that `except Exception` cannot swallow a process exit. This
+        # handler's SKIP branch was therefore unreachable, and a checkout
+        # without the reservoir CSVs died on the FIRST example and never
+        # reached the two that do run. The message it died printing
+        # recommends running them. Caught as a pair, not as BaseException:
+        # a KeyboardInterrupt means stop, not "this example has no data".
         if man.name in OPTIONAL_DATA:
             print(f"  SKIP  load() -- data not present here ({type(e).__name__})")
             return failures, skipped + 1
@@ -138,7 +173,16 @@ def verify(path: Path) -> tuple[int, int]:
 def main() -> int:
     total_fail = total_skip = 0
     for p in EXAMPLES:
-        f, s = verify(p)
+        try:
+            f, s = verify(p)
+        except (Exception, SystemExit) as e:             # noqa: BLE001
+            # Belt and braces. The handlers inside `verify` turn absent data
+            # into a SKIP; anything that still escapes is a real problem,
+            # and it is reported against the example that caused it rather
+            # than silently costing us the examples after it.
+            print(f"  FAIL  verification raised {type(e).__name__}: "
+                  f"{str(e).splitlines()[0] if str(e) else ''}")
+            f, s = 1, 0
         total_fail += f
         total_skip += s
 

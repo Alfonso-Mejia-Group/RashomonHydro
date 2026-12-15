@@ -51,5 +51,8 @@ print("\n" + "="*112); print("DISCREPANCIES vs the workbook"); print("="*112)
 for model, field, why in cx.SPEC_DISCREPANCIES:
     print(f"\n  [{model}] {field}\n      {why}")
 
+# Nothing creates OUTPUT_DIR on a checkout that has never run, so
+# this used to do all its work and then fail on the write (M3).
+cfg.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 t.to_csv(cfg.OUTPUT_DIR / "specification_complexity.csv", index=False)
 print(f"\nwrote {cfg.OUTPUT_DIR / 'specification_complexity.csv'}")

@@ -30,12 +30,26 @@ from typing import Any, Callable
 #
 #   prediction   f(pred, obs, ref, **params)       anyone can write one
 #   model        f(model, X, y, ref, **params)     needs the fitted object
+#   features     f(feature_names, **params)        from the column list alone
 #   assigned     constant per model family         a judgement, exported as such
+#
+# `features` was added because one entry was lying. `distinct_sensors` was
+# declared "model", but it never sees a model -- it takes the column list and
+# returns how many physical inputs those columns come from. Nothing could
+# call it generically, so the CLI did not: it substituted its own column
+# count instead, and every manifest that declared builtin:distinct_sensors
+# got a number the plugin would not have produced. Review finding H2.
+#
+# A kind is a calling convention, and a calling convention nothing honours is
+# a comment. Giving this one its own kind is what lets the runner find these
+# metrics and call them -- including a third party's, which is the whole
+# point of the registry.
 #
 _BUILTIN_METRICS: dict[str, dict[str, Any]] = {
     "skill_vs_reference": {
-        "kind": "prediction", "impl": "rashomon.scoring:level_skill",
-        "doc": "1 - MSE/MSE_ref, clipped at 0. `subset` selects rows first."},
+        "kind": "prediction", "impl": "rashomon.scoring:skill_vs_reference",
+        "doc": "1 - stat/stat_ref, clipped at 0. `statistic` is mse or mae; "
+               "`subset` selects rows first."},
     "shape_skill": {
         "kind": "prediction", "impl": "rashomon.scoring:shape_skill",
         "doc": "Peak timing and magnitude agreement over rolling windows."},
@@ -45,21 +59,30 @@ _BUILTIN_METRICS: dict[str, dict[str, Any]] = {
                "nominal coverage, falling as the band covers too little or "
                "too much. Probabilistic models only."},
     "crps_skill": {
-        "kind": "prediction", "impl": "rashomon.scoring:crps_skill",
+        # `model`, not `prediction`: it reads the model's DISTRIBUTION, which
+        # a point prediction cannot carry. Declared `prediction` since it was
+        # written, and never called through the registry, so nothing noticed.
+        "kind": "model", "impl": "rashomon.scoring:crps_skill",
         "doc": "CRPS against the reference; probabilistic models only."},
     "drift_robustness": {
-        "kind": "model", "impl": "rashomon.scoring:drift_robustness",
+        # `refit`, because it is the only metric that needs the FACTORY
+        # rather than a fitted model: it fits once at the start of the
+        # evaluation period and scores forward from there.
+        "kind": "refit", "impl": "rashomon.scoring:drift_robustness",
         "doc": "Last month's skill over the first month's, one fit."},
     "input_loss_robustness": {
         "kind": "model", "impl": "rashomon.scoring:input_loss_robustness",
         "doc": "Worst-case skill with one input withheld; marginalised where "
                "the model admits it, mean-substituted otherwise."},
     "distinct_sensors": {
-        "kind": "model", "impl": "rashomon.complexity:distinct_sensors",
+        "kind": "features", "impl": "rashomon.complexity:distinct_sensors",
         "doc": "Count of physical sensors. Lower is better, and POOL-RELATIVE "
                "-- the only metric normalised against the candidate pool."},
     "attribution_concentration": {
-        "kind": "model", "impl": "rashomon.scoring:feature_attribution",
+        # `attribution`, because its third argument is a BACKGROUND SAMPLE
+        # and not the observations. Called with `y` where it wants training
+        # rows, it would have produced a number rather than an error.
+        "kind": "attribution", "impl": "rashomon.scoring:feature_attribution",
         "doc": "Share of attribution carried by few inputs; exact for linear."},
     "assigned": {
         "kind": "assigned", "impl": None,
@@ -84,6 +107,78 @@ _BUILTIN_MODELS: dict[str, dict[str, Any]] = {
                               "HistGradientBoosting"]},
     "neural_family": {"names": ["MLP"]},
 }
+
+
+#: The calling conventions a metric plugin may declare. ONE definition,
+#: because there were three: this check, `tests/test_manifests.py` and
+#: `framework/verify_examples.py` each carried their own copy of the tuple,
+#: so adding `features` broke the two that were not looked at. A list of
+#: valid values kept in three places is a list of valid values in none.
+METRIC_KINDS = ("prediction", "model", "refit", "attribution", "features",
+                "assigned", "reference")
+
+#: Keys inside a metric's `params:` that are FRAMEWORK metadata rather than
+#: plugin keyword arguments. `requires` selects the output type the metric
+#: applies to and `description` is prose for the page; both are read by
+#: `taxonomy.metrics_from_manifest`. Everything else in `params` is passed to
+#: the plugin, so these two have to be named somewhere rather than inferred.
+RESERVED_PARAM_KEYS = ("requires", "description")
+
+
+def metric_kwargs(params: dict | None) -> dict:
+    """The part of a metric's `params:` that is passed to the plugin."""
+    return {k: v for k, v in (params or {}).items()
+            if k not in RESERVED_PARAM_KEYS}
+
+
+def metric_param_errors(name: str, plugin: str, params: dict | None) -> list:
+    """Declared params the resolved plugin cannot accept.
+
+    Checked rather than trusted, because every param in every shipped
+    manifest was wrong and nothing said so: `shape_skill` was asked for
+    `window_hours` against a signature spelling it `window`, and
+    `skill_vs_reference` was handed `statistic` and `subset` by a function
+    that took neither. The manifests read as configuration and were closer
+    to comments. Review finding H3.
+
+    Returns a list of messages, empty when the call would work. A metric
+    whose plugin cannot be resolved is somebody else's error and is not
+    reported twice here.
+    """
+    import inspect
+
+    kwargs = metric_kwargs(params)
+    if not kwargs:
+        return []
+    try:
+        d = resolve_metric(plugin)
+    except PluginError:
+        return []
+    fn = d.get("callable")
+    if fn is None:                      # `assigned` supplies no callable
+        return [f"metrics/{name}: {plugin} is supplied per model card and "
+                f"takes no parameters, but {sorted(kwargs)} were declared"]
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):     # a builtin with no introspectable sig
+        return []
+    if any(p.kind is inspect.Parameter.VAR_KEYWORD
+           for p in sig.parameters.values()):
+        return []
+    accepted = {p.name for p in sig.parameters.values()
+                if p.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                              inspect.Parameter.KEYWORD_ONLY)}
+    out = []
+    for key in sorted(kwargs):
+        if key in accepted:
+            continue
+        near = [a for a in sorted(accepted)
+                if a.startswith(key[:4]) or key.startswith(a[:4])]
+        hint = f"; did you mean {near[0]!r}?" if near else (
+            f"; it accepts {sorted(accepted)}" if accepted else
+            "; it accepts no parameters")
+        out.append(f"metrics/{name}: {plugin} has no parameter {key!r}{hint}")
+    return out
 
 
 class PluginError(LookupError):
@@ -138,12 +233,12 @@ def resolve_metric(plugin: str) -> dict:
     # this list rejected for third parties exactly what it shipped itself --
     # a project could use the built-in climatology but not its own
     # baseline, which is the opposite of the intended asymmetry.
-    if kind not in ("prediction", "model", "assigned", "reference"):
+    if kind not in METRIC_KINDS:
         raise PluginError(
             f"{plugin!r}: a metric plugin must declare kind as one of "
-            f"'prediction', 'model', 'assigned' or 'reference'; got "
-            f"{kind!r}. The kind decides how it is called and cannot be "
-            f"guessed.")
+            + ", ".join(repr(k) for k in METRIC_KINDS)
+            + f"; got {kind!r}. The kind decides how it is called and "
+            f"cannot be guessed.")
     return {"kind": kind, "impl": plugin, "callable": obj,
             "doc": (getattr(obj, "__doc__", "") or "").strip().split("\n")[0]}
 

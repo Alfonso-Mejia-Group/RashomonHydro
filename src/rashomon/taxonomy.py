@@ -57,6 +57,12 @@ class Metric:
     native_unit_interval: bool = False
     #: Only meaningful when a probabilistic model is requested.
     probabilistic_only: bool = False
+    #: Relative importance WITHIN its axis, from the manifest's `weight:`.
+    #: 1.0 means "no more than its siblings", which is what the hardcoded
+    #: taxonomy below means and what every metric got until review finding
+    #: H3 -- `Preferences.metric_weights` existed, worked, and was never
+    #: filled from anything.
+    weight: float = 1.0
 
 
 METRICS: tuple = (
@@ -144,6 +150,7 @@ def configure(manifest) -> None:
             native_unit_interval=spec.native_unit_interval,
             probabilistic_only=bool(
                 spec.params.get("requires") == "probabilistic"),
+            weight=float(spec.weight),
         ))
 
     AXES = tuple(axes)
@@ -249,17 +256,33 @@ def score(candidates: pd.DataFrame, preferences: Preferences) -> pd.DataFrame:
     Adds a ``<metric>_score`` on [0, 1] for each metric, a ``<category>_score``
     for each category, and an ``overall_score``.
 
-    Two things remove a candidate: the output type -- asking for a probabilistic
-    model excludes those that emit no distribution -- and the accuracy floor,
-    which excludes anything that does not beat the reference. Both are kept in
-    the frame with ``eligible`` False so their relative standing is still
-    visible; they are simply not ranked.
+    Three things remove a candidate: the output type -- asking for a
+    probabilistic model excludes those that emit no distribution -- the
+    accuracy floor, which excludes anything that does not beat the reference,
+    and the manifest's acceptance threshold, applied by
+    ``sets.acceptance_set`` BEFORE this function and arriving on the
+    ``eligible`` column. All three are kept in the frame with ``eligible``
+    False so their relative standing is still visible; they are simply not
+    ranked.
     """
     df = candidates.copy()
     active = metrics_for(preferences.output_type)
 
-    df["eligible"] = True
-    df["ineligible_reason"] = ""
+    # Seeded from what the caller already decided, not overwritten.
+    #
+    # `sets.acceptance_set` runs before this and marks the candidates that
+    # miss the manifest's stated requirement. Setting these to True here
+    # un-marked them, so the Rashomon set was built and then silently
+    # discarded one line later -- the gate would have existed, run, and
+    # changed nothing.
+    if "eligible" not in df.columns:
+        df["eligible"] = True
+    else:
+        df["eligible"] = df["eligible"].fillna(True).astype(bool)
+    if "ineligible_reason" not in df.columns:
+        df["ineligible_reason"] = ""
+    else:
+        df["ineligible_reason"] = df["ineligible_reason"].fillna("")
     if preferences.output_type == OutputType.PROBABILISTIC:
         has_dist = df.get("is_probabilistic",
                           pd.Series(True, index=df.index)).astype(bool)
@@ -335,6 +358,17 @@ def score(candidates: pd.DataFrame, preferences: Preferences) -> pd.DataFrame:
         used = 0.0
         # Renormalise over the metrics each candidate actually HAS, rather
         # than filling a missing one with 0.5.
+        #
+        # This rests on an invariant the METRICS have to keep: a metric
+        # returns NaN only when it could not be measured, never when it was
+        # measured and the answer was bad. Renormalising is an abstention --
+        # it redistributes a candidate's weight onto its remaining metrics --
+        # so a metric that abstains on failure converts that failure into a
+        # higher score. `drift_robustness` and `input_loss_robustness` both
+        # did exactly that, returning NaN whenever the model had no skill to
+        # retain, which on the appliances bench left the maintainability axis
+        # to be decided by the column count alone (review finding H1). They
+        # now return 0.0 for that case. A new metric must do the same.
         #
         # 0.5 is not neutral, it is a claim: "average". On this bench
         # drift_robustness is unavailable for 46% of candidates and

@@ -26,10 +26,28 @@ python -c "import sys;sys.path.insert(0,'src');from guntersville import config a
 
 ## The shared timestamp column
 
-Every file has a `date` column parsed as **`M/D/YYYY H:MM`** in
-**`America/Chicago`** — local time with DST, not UTC, because the record is
-local and the daily cycle is the signal. Rows whose date will not parse are
-dropped, by each loader, deliberately.
+Every file has a `date` column in **`America/Chicago`** — local time with
+DST, not UTC, because the record is local and the daily cycle is the signal.
+
+The files carry a **2-digit** year, `M/D/YY H:MM`, as in `7/31/21 19:00`.
+A 4-digit year, `M/D/YYYY H:MM`, is accepted too, so either will load.
+
+> This page used to document the 4-digit form alone, while the parser
+> accepted only the 2-digit form (`rashomon.rcompat.mdy_hm`). A file built
+> to this page therefore parsed to nothing: every row was coerced to `NaT`
+> and then dropped as unparseable — 0 of 7,907 rows, with no error and no
+> warning. Both widths are now accepted, and a date matching neither is
+> reported rather than discarded in silence (review M2).
+
+Rows whose date will not parse are still dropped by each loader, but no
+longer quietly: a column in which *nothing* parses raises, and one where
+only some rows fail warns with a count and examples.
+
+A row can also be dropped for a reason that is **not** a format problem.
+The 02:00 hour on the spring-forward date does not exist in
+`America/Chicago`, so it becomes `NaT` deliberately — 13 rows in each of
+the three long files and 1 in `TW.csv`. That stays silent by design, and
+the R scripts rely on it.
 
 ## 1. Target — `TW.csv`
 

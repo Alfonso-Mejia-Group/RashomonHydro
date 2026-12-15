@@ -5,9 +5,16 @@ the record is four and a half months long, so there is no annual cycle to
 average over and most hours of the year are never observed at all.
 
 What a house's appliance use actually resembles is the same hour of the same
-weekday, one week earlier -- people run dishwashers on schedules. That is the
-baseline a model has to beat to be worth anything, and choosing it honestly
-is the difference between a skill score and a compliment.
+weekday -- people run dishwashers on schedules. The baseline below is the
+TRAINING MEAN of that (weekday, hour) cell, not the single observation one
+week earlier: averaging the cell keeps the schedule and drops one week's
+noise. That is the baseline a model has to beat to be worth anything, and
+choosing it honestly is the difference between a skill score and a
+compliment.
+
+The building example uses the identical algorithm, under the matching name
+`weekday_hour_mean`. It was called `same_hour_last_week` there, which
+described the lookback neither example performs.
 """
 from __future__ import annotations
 

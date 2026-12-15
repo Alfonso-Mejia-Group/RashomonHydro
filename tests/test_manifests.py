@@ -42,7 +42,11 @@ def test_windows_are_strictly_increasing(loaded):
 def test_every_metric_resolves(loaded):
     for spec in loaded.metrics:
         d = reg.resolve_metric(spec.plugin)
-        assert d["kind"] in ("prediction", "model", "assigned", "reference")
+        # Read from the registry rather than restated here. "features"
+        # joined the list when `distinct_sensors` stopped being described as
+        # a model metric it had never been, and this copy of the tuple is
+        # one of the two that did not notice. Review finding H2.
+        assert d["kind"] in reg.METRIC_KINDS
 
 
 def test_every_model_provider_resolves(loaded):

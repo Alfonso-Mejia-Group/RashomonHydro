@@ -357,9 +357,15 @@
       const w = B.FCSERIES.windows || {};
       meta.textContent =
         (win === "holdout"
-          ? "held-out origins from " + w.test_start
+          // The hold-out HAS an end now. Written open-ended, this caption was
+          // accurate about a bench whose origins ran a month past the date
+          // the gage stops being usable, and would have gone on reassuring a
+          // reader after that stopped being true.
+          ? "held-out origins " + w.test_start +
+            (w.test_end ? " → " + w.test_end : "")
           : "selection origins " + w.select_start + " → " + w.test_start)
         + "  ·  one issued forecast, " + H + " h horizon"
+        + (w.origin_rule ? "  ·  " + w.origin_rule : "")
         // Read the caveat from the export rather than restating it here. The
         // hardcoded copy still claimed the archive stopped at 2023-05-31 long
         // after the windows moved to 2023-07-01/2023-11-15 -- a caption

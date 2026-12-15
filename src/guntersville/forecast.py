@@ -35,6 +35,9 @@ import pandas as pd
 
 from . import config as cfg
 from rashomon import metrics as gm
+#: Re-exported, not reimplemented: the scripts here reach for it through this
+#: module and there is exactly one copy of the rule. See review finding M4.
+from rashomon.forecasting import thin_evenly              # noqa: F401
 
 
 # --------------------------------------------------------------------------- #
@@ -51,16 +54,17 @@ def operational_origins(
 
     Only origins with ``warmup`` hours of history behind them and a full horizon
     of truth ahead of them are returned, so every scored forecast is complete.
+
+    DELEGATES to :func:`rashomon.forecasting.operational_origins`, for the same
+    reason :func:`backtest` does: this was a second copy of the grid rule, and
+    the two drifted. Both carried `t.hour % interval == 0`, which only spaces
+    origins evenly when the interval divides 24 (review finding M4); the
+    framework copy has been fixed and this one had not. Keeping the rule in one
+    place is what stops that happening again. This wrapper exists only to hold
+    the project's defaults, which the framework has no business knowing.
     """
-    idx = pd.DatetimeIndex(pd.Series(index).sort_values().unique())
-    if len(idx) == 0:
-        return []
-    first = idx[0] + pd.Timedelta(hours=warmup)
-    last = idx[-1] - pd.Timedelta(hours=horizon_hours)
-    origins = [t for t in idx
-               if t >= first and t <= last
-               and t.hour % issue_interval_hours == 0]
-    return origins
+    from rashomon.forecasting import operational_origins as _origins
+    return _origins(index, issue_interval_hours, warmup, horizon_hours)
 
 
 def lead_bands(max_lead: int, width: int) -> list[tuple[int, int]]:
@@ -487,6 +491,39 @@ class AutoregressiveSampled(ForecastArchitecture):
     time; nothing can, because a forecast issued at t0 has no observation after
     t0 to fall back on. It makes the model better at absorbing its own error,
     which is a different and more achievable thing.
+
+    WHAT IT COSTS, MEASURED
+    -----------------------
+    Backtested over 40 origins at a 1536-hour window on the reservoir archive,
+    every architecture in `comparison_set`:
+
+        single+anchor              1 model      0.7 s
+        lead-as-feature+anchor     1 model      0.6 s
+        per-lead-band-24h+anchor  16 models     1.1 s
+        per-lead-band-6h+anchor   64 models     2.6 s
+        per-lead-band-1h+anchor  384 models     4.9 s
+        autoregressive             1 model      2.8 s
+        autoregressive-ss0.5       1 model    108.2 s
+        autoregressive-ss0         1 model    102.4 s
+
+    The two scheduled-sampling variants are 94% of the cost of scoring the
+    whole set, and they carry ONE model each. Model count -- the number this
+    bench reports as the maintenance burden -- predicts the compute almost
+    exactly backwards here: the 384-model design is 20x cheaper than the
+    1-model design beside it.
+
+    The reason is `rounds`: each refit unrolls the model across the whole
+    training window three times to collect its own lags. That is training
+    cost, not prediction cost, so it scales with how OFTEN the design is
+    retrained and not with how many origins are scored -- the opposite of
+    every other member. A `refit_every` of 4 on a 240-origin search was
+    estimated at 45 hours on that basis, against 2.5 hours at 12.
+
+    Worth stating plainly because this bench exists to compare what designs
+    cost to OPERATE, and "number of fitted objects to keep alive" is one cost
+    among several. An operator retraining nightly would find these two the
+    most expensive things here by a wide margin, and nothing on the
+    maintainability axis currently says so.
     """
 
     def __init__(self, factory, teacher_forcing: float = 0.5, rounds: int = 3,
@@ -1200,7 +1237,16 @@ def forecast_search(
                     "train_window_horizons": (None if win is None
                                               else round(win / (max_lead or cfg.FORECAST_HORIZON_HOURS), 1)),
                     "refit_every": cadence,
-                    "n_refits": int(np.ceil(len(origins) / max(1, cadence))),
+                    # MEASURED, not `ceil(len(origins) / cadence)`. The two
+                    # agree only when every origin is forecast; an origin
+                    # that drops out -- no history, no issued rows, a
+                    # missing predictor -- does not get a fit, and the
+                    # formula went on reporting one. Retraining cost is an
+                    # axis candidates are ranked on, so it has to be the
+                    # count that happened. Review finding M4.
+                    "n_refits": int(res.attrs.get("n_refits", 0)),
+                    "n_forecast_origins": int(
+                        res.attrs.get("n_forecast_origins", 0)),
                     "n_scored": len(res),
                     "RMSE": gm.rmse(res.predicted, res.observed),
                     "MAE": gm.mae(res.predicted, res.observed),

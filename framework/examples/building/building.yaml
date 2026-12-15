@@ -104,14 +104,20 @@ windows:
   test_end:   "2023-12-31"
   test_end_reason: >-
     The end of the record. The badge-reader regime change falls at
-    2023-10-01, PART-WAY THROUGH the held-out window, and that placement is
+    2023-06-15, PART-WAY THROUGH THE SELECTION WINDOW, and that placement is
     the experiment rather than an accident of the calendar. A model leaning
-    on that sensor is accurate until it abruptly is not, so its error over
-    the window stays respectable while its drift score collapses -- a model
-    you would pick on accuracy and regret operating. Putting the break at
-    the start of the window instead was tried and is a weaker example: the
-    sensor is then simply wrong throughout, the model loses on accuracy
-    alone, and nothing about three axes is needed to see it.
+    on that sensor is accurate until it abruptly is not, so its pooled error
+    over the ranked window stays the best in the bench while its drift score
+    falls by a quarter -- a model you would pick on accuracy and regret
+    operating, visible at the moment of the choice. The held-out window then
+    confirms the warning rather than carrying it: the badge model's error
+    roughly doubles there. The break sat inside the HELD-OUT window until
+    December 2026, where drift_robustness -- which is measured on the window
+    the ranking reads -- could not see it, and the trap model duly won the
+    bench it was planted to lose (review finding C4). Putting the break at a
+    window's start was tried too and is weaker again: the sensor is then
+    simply wrong throughout, the model loses on accuracy alone, and nothing
+    about three axes is needed to see it.
 
 transformations:
   moving_average_hours: [24, 168]
@@ -125,7 +131,25 @@ evaluation:
     draws: 2000
     unit: auto
     seed: 0
-  acceptance: 64.0        # kW^2 MSE -- an 8 kW RMSE, stated not inferred
+  # kW^2 MSE on the selection window -- a 10 kW RMSE, about 9% of the 111 kW
+  # mean load. Stated as an operating tolerance, not inferred from the
+  # leaderboard, but it does have to be a bar the honest answer can clear.
+  #
+  # It was 64.0, an 8 kW RMSE, set when the load was fully explained by the
+  # weather and a fixed weekly schedule. It is not any more: actual headcount
+  # departs from the published schedule day by day (OCCUPANCY_DAY_SD), and
+  # nothing but the door badge measures that departure. Measured over the
+  # bench's 132 candidates, 64.0 admits six -- and every one of the six
+  # carries `badge_count`. An acceptance filter at that level would hand the
+  # bench to the trap by itself and leave the three axes nothing to decide,
+  # which is the opposite of what this example is for.
+  #
+  # 100.0 is the smallest round value the best badge-free candidate clears
+  # (weather_schedule / HistGradientBoosting, 78.3 kW^2 = 8.85 kW RMSE). It
+  # still rejects 112 of 132, and it still rejects the whole weather_only
+  # family outright -- its best is 501 kW^2, a 22 kW RMSE -- so the bar is
+  # doing work rather than waving everything through.
+  acceptance: 100.0
 
 forecast:
   # The synthetic example forecasts too, so the forecast half can be run and
@@ -154,5 +178,5 @@ forecast:
   reference: builtin:persistence
 
 reference:
-  plugin: framework.examples.building.metrics:same_hour_last_week
+  plugin: framework.examples.building.metrics:weekday_hour_mean
   gap_policy: interpolate

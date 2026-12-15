@@ -107,7 +107,11 @@ def tune_pcr(
                          "RMSE_SD": scores.std(axis=1, ddof=1)})
     best_k = int(np.argmin(mean_rmse)) + 1
 
-    from .models import PrincipalComponentRegression
+    # `guntersville.models` has not existed since the estimators moved into
+    # the framework package; only a stale .pyc was left behind, so this read
+    # as a live import. It raised ModuleNotFoundError at the first PCR fit,
+    # which is where script 02 died (review M3).
+    from rashomon.models import PrincipalComponentRegression
     final = PrincipalComponentRegression(n_components=best_k).fit(Xv, yv)
     return TuneResult(best={"n_components": best_k}, grid=grid,
                       n_resamples=len(slices), model=final)

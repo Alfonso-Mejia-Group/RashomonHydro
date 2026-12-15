@@ -29,6 +29,7 @@ spec = importlib.util.spec_from_file_location("bench", "scripts/15_export_foreca
 bm = importlib.util.module_from_spec(spec); spec.loader.exec_module(bm)
 from guntersville import gfs as g, forecast as F, config as cfg
 from rashomon.repository import build_repository
+from rashomon import forecasting as fx
 from rashomon import uncertainty as unc
 
 TOP_N = 20
@@ -46,8 +47,17 @@ ok = o[(o >= frame.valid_time.min() + pd.Timedelta(hours=cfg.FORECAST_WARMUP_HOU
        & (o <= frame.valid_time.max() - pd.Timedelta(hours=cfg.FORECAST_HORIZON_HOURS))
        & (o.tz_convert("UTC").hour % cfg.FORECAST_ISSUE_INTERVAL_HOURS == 0)]
 cap = lambda x, n: x if len(x) <= n else [x[int(i * len(x) / n)] for i in range(n)]
-hold = cap([t for t in ok if t >= bm.TEST_START], 240)
-ref_fn = bm.climatology(frame[frame.analysis_time < bm.SELECT_START], cfg.TARGET)
+# The same hold-out origins script 15 scores, by the same rule: inside the
+# window AND verifying inside it. `t >= TEST_START` alone ran to 2024-09-27,
+# sixteen days past the gage step that ends the record's usable part, so the
+# verdicts were partly a bootstrap over a broken instrument.
+hold = cap(fx.split_origins(ok, cfg.FORECAST_HORIZON_HOURS,
+                            {"holdout": (bm.TEST_START, bm.TEST_END)})["holdout"], 240)
+# Filtered on VALID time. On analysis_time the table keeps every observation a
+# pre-boundary origin verified against -- sixteen days into the window it then
+# scores -- and damped persistence is built from this table, so the leak
+# reached a candidate and not only the scale. See script 15.
+ref_fn = bm.climatology(frame[frame.valid_time < bm.SELECT_START], cfg.TARGET)
 
 cards = {c.name: c for c in build_repository()}
 
