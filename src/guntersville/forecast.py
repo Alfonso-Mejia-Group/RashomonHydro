@@ -471,10 +471,12 @@ class AutoregressiveSampled(ForecastArchitecture):
     rather than damp -- *exposure bias* (Williams and Zipser 1989 for the
     method; Bengio et al. 2015 for the correction).
 
-    The correction is **scheduled sampling**: during training, replace the true
-    lag with the model's own prediction some of the time, so the fit sees the
-    input distribution it will actually face. ``teacher_forcing`` is the share
-    of true lags retained:
+    The textbook correction is **scheduled sampling**: during training, replace
+    the true lag with the model's own prediction some of the time, so the fit
+    sees the input distribution it will actually face. ON THIS ARCHIVE IT DOES
+    NOT WORK -- see WHAT IT BUYS below, which is the reason both variants are
+    kept: as the measured counter-example, not as the recommended design.
+    ``teacher_forcing`` is the share of true lags retained:
 
         1.0  every lag is the truth        == the existing Autoregressive
         0.0  every lag is self-generated   == fully free-running
@@ -489,8 +491,53 @@ class AutoregressiveSampled(ForecastArchitecture):
 
     Note what this does NOT do. It does not stop errors propagating at forecast
     time; nothing can, because a forecast issued at t0 has no observation after
-    t0 to fall back on. It makes the model better at absorbing its own error,
-    which is a different and more achievable thing.
+    t0 to fall back on. The method is meant to make the model better at
+    absorbing its own error, which is a different and more achievable thing.
+
+    WHAT IT BUYS, MEASURED
+    ----------------------
+    Nothing. It costs, at every lead. The 240-origin design search
+    (2026-12-15, `cfg.OUTPUT_DIR/forecast_search.csv`, 237 origins spread
+    2021-10-04 to 2024-09-24) scored all three recursive variants on the same
+    grid. At each one's own best cell:
+
+        teacher_forcing 1.0  (plain Autoregressive)   RMSE 1.040
+        teacher_forcing 0.5  (autoregressive-ss0.5)   RMSE 6.348
+        teacher_forcing 0.0  (autoregressive-ss0)     RMSE 6.842
+
+    Monotone in the schedule: every true lag the training gives up makes the
+    forecast worse. Worse than the plain model at EVERY lead, not just on
+    average -- at a common cell (no window cap, `refit_every` 12), RMSE in degC
+    by lead hour:
+
+        lead          24h     96h    192h    384h
+        tf 1.0      0.496   0.728   0.952   1.510
+        tf 0.5      2.192   5.810   6.744   7.188
+        tf 0.0      4.905   7.664   7.877   8.016
+
+    Read the shape, not just the level. The plain model's error triples across
+    sixteen days (0.496 -> 1.510), which is error accumulating, exactly as the
+    exposure-bias story predicts. The sampled models start four to ten times
+    worse at 24 hours and then go nearly FLAT (4.905 -> 8.016, a factor of
+    1.6), with a +1.2 to +1.5 degC standing bias. A flat, biased error curve is
+    not a model that has learned to absorb its own error; it is a model that
+    has stopped using the lag at all. Resampling `_prev` from an unroll across
+    the whole training window hands the fit a `_prev` that has already drifted
+    far from the truth, so the coefficient it learns is the right one for a
+    distribution the forecast never actually visits at short leads -- where
+    almost all of the skill is, on a series this autocorrelated.
+
+    So the exposure-bias premise does not hold here, and neither does the
+    correction. Teacher forcing is not the liability on a smooth, strongly
+    autocorrelated series: the lag-1 observation is nearly perfect information,
+    and training on it is training on what the first forecast step really does
+    see. The honest conclusion for this archive is that plain `Autoregressive`
+    wins -- it beat every direct architecture in the search too, by 0.58 degC
+    (1.040 against 1.618 for the best anchored direct design) -- and that the
+    recursive family's errors compound LESS with lead than the direct family's
+    do (a factor of 3.0 against 3.6 over the same sixteen days), which is the
+    opposite of the folklore. None of this generalises off this archive; a
+    rougher series could easily put it back the other way.
 
     WHAT IT COSTS, MEASURED
     -----------------------
@@ -887,19 +934,38 @@ class DampedPersistence(ForecastArchitecture):
         """``climatology`` maps a frame to the climatological value at each row's
         ``valid_time``.
 
-        Supplying it matters more than it looks. Estimated internally from the
-        rolling training window, the climatology is built from
-        ``TRAIN_WINDOW_HOURS`` = 1536 h -- 64 days, roughly one sample per
-        day-of-year, and any verifying day outside that window falls back to the
-        window mean. Through a rising spring that fallback is badly biased, and
-        the baseline scored a holdout RMSE of 4.726 against plain persistence's
-        1.856: worse than the thing it is supposed to improve on, which a
-        damped-persistence forecast cannot legitimately be, since it interpolates
-        between persistence and climatology.
+        Supplying it matters more than it looks. Estimated internally, the
+        climatology is a day-of-year mean over whatever training rows the
+        backtest hands the fit, with any verifying day it never saw falling
+        back to the overall mean. Under the old ``TRAIN_WINDOW_HOURS`` = 1536 h
+        that was 64 days -- roughly one sample per day-of-year -- and through a
+        rising spring the fallback is badly biased: the baseline scored a
+        holdout RMSE of 4.726 against plain persistence's 1.856, worse than the
+        thing it is supposed to improve on, which a damped-persistence forecast
+        cannot legitimately be, since it interpolates between persistence and
+        climatology.
 
-        Passing the bench's own hour-of-year climatology -- fitted on everything
-        before the selection window, and the same reference the skill scores are
-        measured against -- fixes both the bias and the inconsistency.
+        That diagnosis is INCOMPLETE, and the 2026-12-15 search is what shows
+        it. ``TRAIN_WINDOW_HOURS`` is now None, so the internal estimate sees
+        every day-of-year in the archive several times over -- and on 237
+        origins spread 2021-10-04 to 2024-09-24 it still scores 5.764 against
+        persistence's 1.687. Thin day-of-year coverage was never the whole
+        cause.
+
+        What supplying a climatology does is bound the damage by how much
+        archive sits in front of the window. Fitted on everything before those
+        237 origins -- which is only the 81 days from 2021-07-15, because that
+        set starts at the front of the archive -- it gives 2.194: much better,
+        still worse than persistence. The bench fits the same reference before
+        its own SELECTION window, with years rather than months behind it, and
+        that is the configuration its reported number comes from. Treat the
+        2.194 as the floor the reference can sink to when it is starved, not as
+        the bench's figure.
+
+        Two things follow for anyone reading a damped-persistence score. It is
+        only as good as the climatology handed to it, so always pass one; and
+        when it loses to plain persistence the climatology is the first thing
+        to check, not the decay.
         """
         super().__init__(
             name=name, n_models=0,
@@ -1022,20 +1088,43 @@ def comparison_set(factory, max_lead: int = None, ar_factory=None,
     at the full 384-hour horizon.
 
     Every member now sees the water temperature at issue time -- the anchored
-    five through `Anchored`, the autoregressive three through `_prev`. Measured
-    on the archive the anchor is worth more than every other design choice put
-    together (2.60 -> 0.71 degC), and without it each architecture scored worse
-    than simply holding today's temperature flat. Comparing blind architectures
-    to each other compares varieties of failure, so the un-anchored twins are
-    off by default; pass ``include_unanchored=True`` to score them anyway, which
-    is the experiment that measures what the anchor is worth.
+    five through `Anchored`, the autoregressive three through `_prev`. The
+    anchor is worth more than every other design choice put together. Measured
+    on 237 origins spread 2021-10-04 to 2024-09-24, no window cap,
+    `refit_every` 12 (`cfg.OUTPUT_DIR/anchor_worth_240.csv`, 2026-12-15):
 
-    `OriginAnchored` is left out because it IS `single+anchor` by another route
-    -- both scored 0.706 on the archive -- and running both only doubles the
-    compute. If the 384-model design cannot be shown to
-    beat the 1-model design by more than the noise, the Rashomon argument says
-    take the single model -- and that is a conclusion about operations, not
-    about statistics.
+        blind                     anchored            RMSE degC
+        single            4.594   single+anchor           1.618
+        lead-as-feature   4.591   lead-as-feature+anchor  1.618
+        per-lead-band-24h 4.599   per-lead-band-24h+anchor 1.668
+        per-lead-band-6h  4.599   per-lead-band-6h+anchor  1.668
+        per-lead-band-1h  4.596   per-lead-band-1h+anchor  1.667
+
+    2.98 degC like for like, against a 0.05 degC spread across designs that
+    differ by a factor of 384 in model count. Blind, every one of them scores
+    worse than simply holding today's temperature flat, which on the same
+    origins is 1.687 -- the claim this docstring used to make from 24 origins,
+    and it holds up: 4.59 against 1.69. Comparing blind architectures to each
+    other compares varieties of failure, so the un-anchored twins are off by
+    default; pass ``include_unanchored=True`` to score them anyway, which is
+    the experiment that produced the table above.
+
+    Read the anchored column again, though, because it carries the result the
+    bench exists for. All five land between 1.618 and 1.668, and persistence
+    is 1.687. The 384-model design buys 0.02 degC over holding the gage flat.
+    The one member that genuinely separates is `autoregressive` at 1.040 --
+    recursion, not lead resolution, is what beats the baseline here.
+
+    `OriginAnchored` is left out because it IS `single+anchor` by another
+    route, and running both only doubles the compute. That used to rest on
+    "both scored 0.706" from a 24-origin search, which is a coincidence of
+    rounding, not evidence of an identity. Scored side by side on the 237
+    origins above they agree to every digit -- RMSE, MAE and bias all differ
+    by 0.000e+00 over 28,725 rows -- which is what a structural identity looks
+    like and what two similar models never do. If the 384-model design cannot
+    be shown to beat the 1-model design by more than the noise, the Rashomon
+    argument says take the single model -- and that is a conclusion about
+    operations, not about statistics.
 
     The autoregressive members are listed last deliberately: they are the only
     ones whose errors compound, because they are fed their own output, so their
