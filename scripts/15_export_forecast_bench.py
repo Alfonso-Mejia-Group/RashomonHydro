@@ -88,18 +88,38 @@ TEST_START = pd.Timestamp("2024-02-01", tz="UTC")
 #: forecast half simply never read it.
 TEST_END = pd.Timestamp("2024-09-15", tz="UTC")
 
-#: Training window and retraining cadence, from the search on 2026-10-02:
-#: 1536 h (4 horizons) was best for every architecture, by a wide margin.
+#: Training window and retraining cadence, from the search on 2026-12-15:
+#: no window cap (train on everything before the origin), refit every 12
+#: origins. Both read off `cfg.OUTPUT_DIR/forecast_search.csv`.
 #:
-#: How thin that search was, read off the artifact it left in
-#: `cfg.OUTPUT_DIR/forecast_search.csv`: `n_refits = 2` at `refit_every = 12`
-#: puts it at no more than 24 origins -- six days at a 6 h cadence -- and
-#: `refit_every` takes one value in all 70 rows, so 12 was never compared
-#: against anything. The window was searched; the cadence was assumed. Script
-#: 14 took the EARLIEST origins until the M4 fix, so those six days were also
-#: the front of the archive. Re-running the search now that it spreads its
-#: origins is the only thing that would turn these two numbers into findings.
-TRAIN_WINDOW_HOURS = 1536
+#: These replace 1536 h / 12, which came from the search on 2026-10-02. How
+#: thin THAT search was, read off the artifact it left: `n_refits = 2` at
+#: `refit_every = 12` puts it at no more than 24 origins -- six days at a 6 h
+#: cadence -- and `refit_every` took one value in all 70 rows, so 12 was never
+#: compared against anything. The window was searched; the cadence was
+#: assumed. Script 14 took the EARLIEST origins until the M4 fix, so those six
+#: days were also the front of the archive: six days of early spring, with
+#: barely any archive behind them for a long window to use.
+#:
+#: Re-run over 120 cells on 237 origins spread 2021-10-04 to 2024-09-24
+#: (9 h 04 m), the window answer INVERTS. 1536 h was not best for every
+#: architecture; it was WORST of the five windows tried, for every
+#: architecture. At `refit_every` 12, RMSE in degC, 1536 h against no cap:
+#:
+#:     autoregressive            2.188 -> 1.040
+#:     single+anchor             2.106 -> 1.618
+#:     lead-as-feature+anchor    2.117 -> 1.618
+#:     per-lead-band-24h+anchor  2.336 -> 1.668
+#:
+#: The cadence answer survives being tested: 12 beats 36 and 108 for seven of
+#: the eight architectures, and the exception is `autoregressive-ss0`, the
+#: worst member of the set by 5 degC. An assumption that turned out right, now
+#: on the record as measured rather than assumed.
+#:
+#: Dropping the cap costs almost nothing in wall clock -- single+anchor over
+#: 240 origins goes 3.9 s to 4.8 s -- because the fit is over a few tens of
+#: thousands of rows either way.
+TRAIN_WINDOW_HOURS = None
 REFIT_EVERY = 12
 
 

@@ -72,8 +72,9 @@ A = {
    "reported set: ranking every candidate on the data used to report the "
    "winner returns a maximum, not a measurement.\n"
    "Forecast half: identical window boundaries, but the unit is an issued "
-   "forecast (rolling origin, 6-hourly) rather than an hour, with a 1536-hour "
-   "rolling training window and refit every 12 origins.",
+   "forecast (rolling origin, 6-hourly) rather than an hour, training on "
+   "every row before the origin (no rolling-window cap) and refitting "
+   "every 12 origins.",
 
 10: "No exact duplicate rows. Two near-duplicate structures were identified "
     "and handled.\n"
@@ -213,7 +214,7 @@ A = {
     "embargo of Q11 ensuring no training row's transformed value depends on a "
     "later partition.\n"
     "Forecast: at every origin the model sees only rows with "
-    "valid_time < origin, within a 1536-hour rolling window. Instrumented over "
+    "valid_time < origin, with no rolling-window cap. Instrumented over "
     "40 consecutive origins, 0 training frames contained data at or after "
     "their origin. The anchor feature equals the gage observation at exactly "
     "the issue time — confirmed exactly, not approximately.\n"
