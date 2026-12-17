@@ -4374,13 +4374,18 @@ Two cautions attach to reading this off the bench rather than the search.
 
 The bench's candidate pool is pinned by `scripts/forecast_pool.json` to
 timings measured 2026-12-02 at a four-minute budget, under the 1536-hour
-window this very section retires. The uncapped window costs about 20% more
-per fit, so those 43 exclusions were judged against a budget that no longer
-describes what the surviving designs cost -- and `per-lead-band-1h+anchor`,
-the 384-model design the table above is about, is among the excluded. The pin
+window this very section retires -- and `per-lead-band-1h+anchor`, the
+384-model design the table above is about, is among the 43 excluded. The pin
 is deliberate; C2 froze it so the pool cannot drift between runs. But it is
 why the figures above are sourced from the search and the anchor probe, which
 scored every architecture, rather than from the bench, which did not.
+
+That exclusion has since been RE-MEASURED under the current constants and
+stands: see section 57. The cheapest learner's 384-model design projects to
+about 804 s against a 240 s budget, so no re-pin at this budget admits the
+design, and the provenance worry -- exclusions justified by a configuration
+the repository no longer has -- is answered by the measurement rather than
+by changing the pool.
 
 And a zero-parameter baseline tying the leader is not a lesser version of the
 Rashomon result. It is the same result arriving from the other side: the
@@ -4691,3 +4696,101 @@ of the squared error and differs from what the lag-1 rule gives, that a more
 correlated series gets a longer block and a wider interval, that exactly one
 definition of `block_bootstrap` exists in the tree, and that every candidate
 carries an interval while only the drawable ones carry a trace.
+
+## 57. Re-timing the pool, and deciding not to re-pin it (2026-12-17)
+
+Section 54.5 left an open worry: the bench's candidate pool was pinned to
+timings taken on 2026-12-02 at a four-minute budget, under a 1536-hour
+training window that the same section retires. Exclusions justified by a
+configuration the repository no longer has are a provenance defect whatever
+the exclusions turn out to be, so the question was worth settling.
+
+It is settled by MEASURING, not by re-pinning. The conclusion is that the
+pool should stay exactly as it is.
+
+### 57.1 What a re-pin would actually do
+
+Every learner was re-probed under the current constants (window uncapped,
+`refit_every` 12), and script 15's own projection applied to the result:
+
+                      pinned 2026-12-02   re-timed 2026-12-17
+    kept                     53                  43
+    dropped                  43                  53
+
+It REMOVES eleven pairs and admits one:
+
+    - SVR-linear/autoregressive            ~14400 s   (a lower bound)
+    - ExtraTrees/single+anchor              ~1852 s
+    - ExtraTrees/lead-as-feature+anchor     ~1852 s
+    - Huber/per-lead-band-6h+anchor         ~1377 s
+    - Huber/autoregressive-ss0               ~672 s
+    - Huber/autoregressive-ss0.5             ~672 s
+    - Huber/per-lead-band-24h+anchor         ~487 s
+    - Lasso/per-lead-band-6h+anchor          ~340 s
+    - ElasticNet/per-lead-band-6h+anchor     ~325 s
+    - GPR-linear/per-lead-band-6h+anchor     ~288 s
+    - Ridge/per-lead-band-6h+anchor          ~256 s
+    + GLM/per-lead-band-24h+anchor           ~136 s
+
+Several of those eleven are in the published bench and are cited in this
+document: SVR-linear/autoregressive at 4.747 / 2.279, Huber's two per-lead
+band variants at 1.364 / 1.422 and 1.365 / 1.418. Re-pinning would delete
+analysed, reported candidates from the payload.
+
+### 57.2 Why that is the wrong move, in C2's own terms
+
+C2 pinned the pool because a regeneration on 2026-12-11 returned 43
+candidates where the committed bench had 55 -- same code, same data, same
+arguments, a busier machine -- and `taxonomy.py` min-max normalises each axis
+against the pool in contention, so losing candidates silently rescales the
+normalised score of every candidate that survives.
+
+A re-pin here gives 43 again. The number arrives by a different route -- a
+changed training window rather than a changed machine load -- but it is the
+same failure C2 names: the scope of the experiment moving underneath a
+normalisation that depends on it. Doing it deliberately rather than by
+accident does not make the rescaling any less silent for a reader comparing
+this bench against the one in the paper.
+
+And it buys nothing. The design section 54.5's argument is about,
+`per-lead-band-1h+anchor`, stays excluded for EVERY learner. The cheapest is
+PCR at ~804 s, then Ridge at ~981 s and GPR-linear at ~1106 s, against a
+240 s budget. Not one is close. The hoped-for outcome -- that the retired
+window had made the 384-model design affordable -- is simply false.
+
+### 57.3 What was actually stale was the budget
+
+The 240 s figure was chosen when a fit cost what it cost under a 1536-hour
+window. Uncapping the window did not make the designs 20% dearer, as section
+54.5 estimated from the anchor probe; on the expensive learners it is
+orders of magnitude. SVR-linear and MLP did not finish a TWO-ORIGIN probe
+inside a 60-second ceiling, having been affordable enough on 2026-12-02 to
+sit inside the bench. RandomForest went to 18.3 s per origin direct,
+ExtraTrees to 7.7 s.
+
+So applying the old budget to the new timings is a category error: it holds
+fixed the number that should have moved and lets the pool absorb the whole
+change. Either the budget is re-derived from what the experiment is now
+willing to spend -- a judgement nobody has made -- or the pool stays pinned
+and the timings are recorded as evidence. This takes the second.
+
+### 57.4 What this leaves
+
+`scripts/forecast_pool.json` is UNCHANGED. The 55-candidate bench that was
+analysed and published is intact, and `taxonomy.py`'s normalisation is
+undisturbed.
+
+What the provenance worry asked for was never a different pool; it was a
+reason to believe the exclusions. That now exists: the 384-model design is
+re-confirmed over budget under the current constants by a factor of three on
+the cheapest learner, and section 54.5 says so with a pointer here instead
+of flagging an unresolved caveat.
+
+Two honest limits on the measurement. SVR-linear and MLP hit the 60-second
+probe ceiling, so their projections are lower bounds -- the true cost is
+worse, which affects no verdict since both are already far over. And the
+ceiling itself is a departure from `_measure_pool`, which has no timeout and
+therefore measures an over-budget learner precisely; at a 240 s budget over
+240 origins, a recursive probe on two origins is already over budget past
+about 2 s, so measuring one for nineteen minutes, as the first attempt did,
+buys decimal places on a comparison that resolved in the third second.
