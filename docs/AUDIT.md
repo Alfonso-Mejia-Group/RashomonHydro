@@ -1124,8 +1124,10 @@ identifies the code only if the working tree matched it.
    earlier draft cited the first as corroboration for the second. It is not;
    the agreement is arithmetic coincidence, and treating it as confirmation
    would have been exactly the kind of false check this response keeps
-   finding. Section 5's dependent counts were measured at 1.0 and are marked
-   pending re-measurement rather than rescaled.
+   finding. Section 5's dependent counts were measured at 1.0 and were
+   marked pending rather than rescaled, which was the right call: re-measured
+   at 1.5 they are 44 / 0 / 3 of 47, and rescaling the old 40 / 11 / 1 would
+   have produced neither those numbers nor an honest account of why.
 
 26. ~~**A forecast design chosen from six days, and a correction that
    corrected nothing.**~~ **Fixed, and one claim retracted.**

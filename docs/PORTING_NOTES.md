@@ -4120,8 +4120,10 @@ treating it as confirmation would have been a false check of exactly the
 kind this response keeps finding elsewhere.
 
 `docs/AUDIT.md` section 5's dependent counts -- "40 inside, 11 outside, 1
-straddles" -- were measured at 1.0 and are marked pending re-measurement
-rather than rescaled, for the same reason.
+straddles" -- were measured at 1.0 and were marked pending rather than
+rescaled, for the same reason. Section 56 measures them: 44 / 0 / 3 of 47 at
+1.5, on a population the threshold change itself moved. Rescaling would have
+produced neither the numbers nor the reason they differ.
 
 ## 53. One model, filed eleven times (2026-12-15)
 
