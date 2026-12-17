@@ -522,6 +522,12 @@
   }
   .tag-leader { border-color: var(--accent); color: var(--accent-ink); }
 
+  /* "ahead of leader" -- separated from the top row AND better than it, which
+     is possible because the ranking is ordered on the select window and this
+     verdict is measured on the hold-out. Green rather than the amber of a
+     tie: it is a finding, not a caveat. */
+  .tag-ahead { border-color: var(--good); color: var(--good); }
+
   /* The non-family part of a candidate label: present for identification,
      but it should not compete with the family name for attention. */
   .lbl-rest { color: var(--ink-3); font-family: var(--mono); font-size: 11px; }

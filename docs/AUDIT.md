@@ -1085,6 +1085,90 @@ identifies the code only if the working tree matched it.
    finding. Section 5's dependent counts were measured at 1.0 and are marked
    pending re-measurement rather than rescaled.
 
+26. ~~**A forecast design chosen from six days, and a correction that
+   corrected nothing.**~~ **Fixed, and one claim retracted.**
+   Not a review finding -- a consequence of fixing one. M4 showed script 14
+   took the EARLIEST origins, so the shipped training window and retraining
+   cadence came from at most 24 origins at the front of the archive. Re-run
+   on **237 origins spread 2021-10-04 to 2024-09-24, 120 cells, 9 h 04 m**,
+   the window answer reverses: 1536 h was not "best for every architecture,
+   by a wide margin", it was the **worst of the five windows tried, for every
+   architecture**. `TRAIN_WINDOW_HOURS` moves 1536 -> None; `autoregressive`
+   goes 2.188 -> 1.040 degC, `single+anchor` 2.106 -> 1.618. The cadence
+   held: `refit_every` 12 beats 36 and 108 for seven of eight architectures,
+   so that constant is unchanged but is now measured rather than assumed.
+
+   Two docstring claims re-sourced on the same origins. The anchor is worth
+   **4.59 -> 1.62 degC** like for like, not "2.60 -> 0.71", against a 0.05
+   degC spread across designs differing by 384x in model count.
+   `OriginAnchored` and `single+anchor` agree to **0.000e+00** in RMSE, MAE
+   and bias over 28,725 rows -- a structural identity, where the old evidence
+   ("both scored 0.706") was three digits on 24 origins.
+
+   ONE CLAIM RETRACTED. `AutoregressiveSampled` presented scheduled sampling
+   as the correction for exposure bias. It degrades monotonically in the
+   schedule (teacher forcing 1.0 / 0.5 / 0.0 -> RMSE 1.040 / 6.348 / 6.842)
+   and is worse at **every** lead, not on average: 0.496 against 4.905 at 24
+   hours. The sampled models go nearly flat with a +1.2 to +1.5 degC standing
+   bias, which is a model that has stopped using the lag rather than one that
+   has learned to absorb its own error. Both variants stay, relabelled as the
+   measured counter-example. The premise fails before the method does --
+   teacher forcing is not a liability on a series with 0.998 lag correlation
+   at 24 hours.
+
+   A SECOND DIAGNOSIS WITHDRAWN. `DampedPersistence` blamed its internal
+   climatology on the 1536-hour cap giving "roughly one sample per
+   day-of-year". With the cap gone it still scores 5.764 against
+   persistence's 1.687, so the explanation was incomplete. The docstring now
+   reports the measurement and says the root cause is not established,
+   instead of repeating a cause the measurement contradicts.
+
+   WHAT IT COSTS TO BELIEVE. Lead resolution -- the axis this bench exists to
+   sweep -- is the choice that does not matter. Five anchored direct designs
+   spanning 384x in model count land inside 0.05 degC of each other and
+   within 0.07 degC of holding the gage flat. What moves the number is the
+   anchor (2.98), recursion (0.58) and the refit cadence (0.71 to 3.96).
+   PORTING_NOTES section 54 has the full tables; 54.6 checks the three
+   predictions section 21.5 made from synthetic data, two of which survived.
+
+27. ~~**A leader comparison that could only point one way.**~~ **Fixed.**
+   Found in the regeneration's output rather than looked for.
+
+   Script 16 and the page both captioned any candidate the interval
+   separated from the leader as *worse* than it. `delta_vs_leader` is
+   candidate minus leader in both halves, so the sign was always there;
+   neither renderer read it. The caption was correct for as long as the
+   leader was crowned on the block it was then measured on, where nothing
+   could come out ahead -- review findings C5 and C6 ended that, and the
+   caption outlived the condition that made it true.
+
+   The regenerated forecast half is the case: the leader by select RMSE is
+   `Huber/autoregressive` at 0.628, and on the hold-out three candidates
+   beat it **0.8924 against 1.0919, a delta of -0.199 with a 95% interval of
+   [-0.266, -0.164]**. All three printed as "worse than leader". On the page
+   they got no badge at all, under a comment reading *"clearly behind; the
+   RMSE says so"* -- and the RMSE column is ordered on the select window,
+   so it does not say so.
+
+   The simulation half carries it as well, which no printed output showed
+   because script 19 captions nothing: two of its thirty-six compared
+   candidates are ahead of the leader, by 0.097 and 0.100. Five candidates
+   across the two halves beat the model the page ranks first, and the page
+   marked none of them.
+
+   **No stored number moves.** `vs_leader` already carried the right delta,
+   interval and flag; the defect was entirely in how two renderers read a
+   field that was correct. The bench was not re-scored.
+
+   What the corrected reading says is worth stating plainly, because it is
+   the thesis's own argument arriving unprompted: of nineteen candidates
+   compared with the leader, **three are ahead of it, one is
+   indistinguishable from it -- `DampedPersistence`, which fits nothing --
+   and fifteen are behind.** Honest selection picked a leader the hold-out
+   then contradicted. That is the selection rule working on a record whose
+   effective sample size is a small fraction of its row count, not a defect
+   in it.
+
 ## A note on the audit itself
 
 Four of the findings above were corrections to work done earlier in this

@@ -129,6 +129,15 @@ for c in ranked[1:]:
         continue
     print(f"{c['model_id']:<44}{v['delta_vs_leader']:>8.3f}"
           f"  [{v['ci_lo']:>6.3f},{v['ci_hi']:>7.3f}]  "
-          f"{'worse than leader' if v['distinguishable'] else 'INDISTINGUISHABLE'}")
+          f"{unc.verdict_label(v)}")
 nd = sum(1 for v in out.values() if v and v.get("distinguishable") is False)
 print(f"\n{nd} of {len(errs)-1} compared candidates are indistinguishable from the leader")
+# Counted and said out loud, because it is the one outcome a table ordered by
+# SELECT rmse cannot show. The leader is chosen on select and the verdict is
+# measured on the hold-out, so a candidate beating the leader here is not a
+# contradiction -- it is the finding.
+nb = sum(1 for v in out.values()
+         if v and v.get("distinguishable") and v.get("delta_vs_leader", 0) < 0)
+if nb:
+    print(f"{nb} of them BEAT the leader on the hold-out by more than the "
+          f"interval, which a ranking on select rmse does not show")

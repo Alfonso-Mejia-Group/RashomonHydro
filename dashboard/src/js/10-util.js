@@ -64,12 +64,23 @@
     // from 85 forecasts than from 85 hours.
     const unit = v.unit || "origins";
     const n = v.n_origins != null ? v.n_origins : v.n_paired;
-    return v.distinguishable
-      ? null                                  // clearly behind; the RMSE says so
-      : { kind: "tied", text: "tied with leader",
-          title: "paired bootstrap over " + unit + ": 95% CI ["
-                 + v.ci_lo + ", " + v.ci_hi + "] straddles zero, effective n ~ "
-                 + v.effective_n + " from " + n + " " + unit };
+    const ci = "paired bootstrap over " + unit + ": 95% CI ["
+             + v.ci_lo + ", " + v.ci_hi + "], effective n ~ "
+             + v.effective_n + " from " + n + " " + unit;
+    if (!v.distinguishable)
+      return { kind: "tied", text: "tied with leader",
+               title: ci + ", straddling zero" };
+    // `delta_vs_leader` is CANDIDATE minus LEADER, so a NEGATIVE delta is a
+    // candidate that scored LOWER than the leader -- ahead of it. This used
+    // to return null for every separated candidate, commented "clearly
+    // behind; the RMSE says so". The RMSE column is ordered by the SELECT
+    // window and this verdict is measured on the HOLD-OUT, so it does not
+    // say so; and since selection and measurement stopped sharing a block a
+    // candidate can be separated and AHEAD. That is the case a reader most
+    // needs marked, and it was the one case with no mark at all.
+    if (v.delta_vs_leader < 0)
+      return { kind: "ahead", text: "ahead of leader", title: ci };
+    return null;                              // behind, and the gap says so
   }
 
   B.normWeights = function normWeights(obj, keys) {
