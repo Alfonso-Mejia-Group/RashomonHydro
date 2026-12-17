@@ -192,6 +192,39 @@ all. Only `dependency_surface` is min-maxed against the pool; narrowing the
 sensor range moves scores by ≤0.019 — enough to reorder 7 of the top 20,
 which matters only because that top is densely packed.
 
+
+28. **The pool was re-timed, and deliberately not re-pinned.**
+   Not a review finding -- the last open item from one. C2 pinned the
+   forecast candidate pool; section 54.5 then noted the pin rested on
+   timings taken under a training window the repository had since retired,
+   which is a provenance defect whatever the exclusions are.
+
+   Re-measured under the current constants, a re-pin at the same four-minute
+   budget would keep 43 pairs where the pin keeps 53 -- removing eleven,
+   adding one. Several of the eleven are analysed and cited in this
+   response: `SVR-linear/autoregressive`, both of Huber's per-lead-band
+   variants.
+
+   **43 is C2's own number.** C2 pinned the pool because an unpinned
+   regeneration returned 43 where the committed bench had 55, and
+   `taxonomy.py` min-max normalises against the pool in contention, so a
+   shrinking pool silently rescales every surviving candidate. Re-pinning
+   reaches 43 by a different route -- a changed window rather than a busier
+   machine -- and lands on the same harm.
+
+   It also buys nothing. `per-lead-band-1h+anchor`, the 384-model design the
+   argument needed, stays excluded for every learner; the cheapest projects
+   to ~804 s against a 240 s budget.
+
+   RESOLVED BY MEASUREMENT, NOT BY CHANGE. `forecast_pool.json` is
+   untouched, the published 55-candidate bench is intact, and the exclusion
+   is now justified by a timing taken under the constants in force rather
+   than by one taken under constants that are gone. What was stale was the
+   budget, not the pool: uncapping the window did not cost 20% as section
+   54.5 estimated but orders of magnitude on the expensive learners, and
+   holding the budget fixed while the costs moved would have let the pool
+   absorb the entire change. Written up in PORTING_NOTES 57.
+
 ---
 
 ## 5. Rashomon construction — sound on the reservoir bench, absent elsewhere
