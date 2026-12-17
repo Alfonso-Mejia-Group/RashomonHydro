@@ -4794,3 +4794,91 @@ therefore measures an over-budget learner precisely; at a 240 s budget over
 240 origins, a recursive probe on two origins is already over budget past
 about 2 s, so measuring one for nineteen minutes, as the first attempt did,
 buys decimal places on a comparison that resolved in the third second.
+
+## 58. Did the thesis's own numbers come from the unscaled model? (2026-12-17)
+
+H8 established what kernlab does: when any training column has zero
+variance it stops scaling EVERY column and `y`. The review left one
+question attached to it, correctly marked as not a code defect:
+
+> if the original R run warned `constant. Cannot scale data.`, the thesis
+> numbers came from the unscaled model
+
+and judged it unanswerable here, because the original R logs are not in the
+repository. They are not. The question is still answerable, because it
+decomposes into three things that are.
+
+### 58.1 Does a spill column reach the models?
+
+`GuntersvillePrediction.R:483` and `:490` fit `svmLinear` and
+`gaussprLinear` as `TW ~ .` -- every column but the target and the date. So
+the FULL predictor set carries both `GVDA1_QS` and `WHLA1_QS`. Expert
+selection (`MANUAL_SELECTION_DROP`) drops `WHLA1_QS` and keeps `GVDA1_QS`,
+so neither feature set is immune; they are exposed to different degrees.
+
+### 58.2 What training slices did they see?
+
+`:480` is `trainControl(method = "timeslice", initialWindow = 360,
+fixedWindow = hyper_params_best_window)`, and the port records what that
+search settled on: `PRED_BEST_FIXED_WINDOW = True`.
+
+That is the load-bearing detail. A ROLLING 360-row window re-enters the
+constant condition every dry spell. An EXPANDING window from row 0 would
+pick up a non-zero spill within days and never go constant again -- under
+`fixedWindow = FALSE` this question would be nearly moot. It was TRUE.
+
+### 58.3 Is spill actually constant over such a slice?
+
+Measured, on the rolling 360-row windows the configuration implies:
+
+    reservoir record, 2009-12 -> 2022-06   (109,875 rows; the thesis era)
+      GVDA1_QS   constant in 44.9% of windows   longest flat run 314 days
+      WHLA1_QS   constant in 72.1% of windows   longest flat run 419 days
+
+    modelling frame, 2021-08 -> 2025-01    (25,974 rows; today's bench)
+      GVDA1_QS   constant in  5.6% of windows   longest flat run  43 days
+      WHLA1_QS   constant in 75.9% of windows   longest flat run 269 days
+
+Every link holds, so the conclusion follows: **the rule fired during the
+original run.** On the full predictor set it fired for the majority of
+resamples -- roughly seven in ten -- and those were fitted with no scaling
+on X or on y. On the expert-selection set, which drops `WHLA1_QS`, it still
+fired for about 45% of them in the thesis era.
+
+### 58.4 Two things to be careful about
+
+**The two models are not equally exposed.** Line 483 passes
+`preProcess = "scale"`, so caret scales X before kernlab sees it; line 490,
+`gaussprLinear`, passes nothing and relies entirely on kernlab's internal
+scaling -- the one that switches off. `gaussprLinear` is the clean case and
+the one H8's measured divergence was largest on. Claiming both were hit
+identically would overstate what this shows.
+
+**The review's framing of the data was slightly off, and it does not change
+the conclusion.** The H8 slide says spill "is 0 during the whole training
+period", and the same slide notes its Guntersville inputs were SYNTHETIC.
+On the real record spill is episodic, not permanently zero: it is flat for
+long stretches and then runs. That is why the answer here is a large
+fraction rather than "always". It is also why the answer is not "never" --
+the flat stretches run to 314 and 419 days, which is many times the
+360-row window.
+
+Pinned by `tests/test_h8_thesis_exposure.py`, which skips when the
+reservoir data is absent: the predictors, the window configuration, the
+measured constancy, that the flat spells exceed one window, and the
+conjunction those three support.
+
+### 58.5 What it means for the paper
+
+The thesis's published GP and SVM figures were, for a large share of their
+resamples, produced by a model fitted on uncentred `y` -- which for a
+dot-product GP means no intercept, and for `ksvm` means `epsilon = 0.1`
+acting on raw degrees rather than standard deviations. Reproducing those
+numbers requires reproducing that condition, which is what
+`constant_columns="kernlab"` does and why it is the DEFAULT in
+`src/rashomon/models.py` rather than an option.
+
+`constant_columns="drop"` is the better model and the worse reproduction.
+The choice between them is not a tuning knob; it is a choice between
+agreeing with the thesis and improving on it, and it should be made
+deliberately and stated wherever those figures are quoted.
