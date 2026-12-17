@@ -153,9 +153,12 @@ on select and 92.7% on holdout at the median — and ranges from **46.5% to
 100%**. A candidate whose band covers 46% is reporting intervals about half
 the width they should be, and the median hides it.
 
-**Open, not fixed:** `coverage` means two different things in one payload —
+**Closed.** This said `coverage` meant two different things in one payload —
 interval calibration in the simulation half, row completeness in the
-forecast half.
+forecast half. It was fixed in `649578c` and the note outlived the defect by
+a fortnight. The payload now carries `measured_coverage` on the simulation
+half and `rows_verified` on the forecast half, which no longer differ by a
+prefix alone.
 
 ---
 
