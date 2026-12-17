@@ -1102,6 +1102,22 @@ identifies the code only if the working tree matched it.
    behaviour the rule implies, and the numbers kernlab 0.9.33 actually
    produced under R 4.6.2.
 
+   **The open question attached to this is now answered: yes.** The review
+   asked whether the original R run met the rule -- in which case the
+   thesis's own figures came from the unscaled model -- and judged it
+   unanswerable without the R logs, which are not here. It decomposes into
+   three things that are. A spill column reaches the predictors
+   (`TW ~ .` at `GuntersvillePrediction.R:483` and `:490`; expert selection
+   drops `WHLA1_QS` and keeps `GVDA1_QS`). The slices are ROLLING 360-row
+   windows, not expanding ones (`PRED_BEST_FIXED_WINDOW = True`), which is
+   what lets the condition recur. And spill is constant over **72.1%** of
+   those windows for `WHLA1_QS` and **44.9%** for `GVDA1_QS` on the
+   thesis-era record, with flat runs of 419 and 314 days against a 360-row
+   window. So the rule fired, for most resamples on the full predictor set.
+   `gaussprLinear` is the clean case; `svmLinear` carries caret's own
+   `preProcess="scale"` and is exposed differently. PORTING_NOTES 58,
+   `tests/test_h8_thesis_exposure.py`.
+
 22. ~~**A fresh clone could not run the tests, the documented date format
    loaded nothing, and six scripts were broken.**~~ **Fixed.** Review
    findings M1, M2 and M3. None changes a result; all three decide whether

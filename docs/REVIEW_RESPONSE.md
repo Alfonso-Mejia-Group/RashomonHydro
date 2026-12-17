@@ -47,10 +47,9 @@ fixed code, so a test that cannot fail is caught before it is trusted.
   constant. The port skipped only the offending column, so 5 of 8 feature sets
   differed from R: GP by up to 0.25 °C, SVM by up to 1.0. Pinned twice — the
   behaviour the rule implies, and the numbers kernlab 0.9.33 under R 4.6.2
-  actually produced. **One question here is open and is not a code defect:**
-  if the original R run emitted `constant. Cannot scale data.`, then the
-  thesis's own published figures came from the unscaled path. Only the
-  original R logs can settle that, and nothing in this repository can.
+  actually produced. The review attached one question to this and judged it
+  unanswerable without the original R logs, which are not here. **It is now
+  answered, and the answer is yes** — see §7.
 
 ## 3. The eight mediums
 
@@ -95,8 +94,8 @@ evidence while making the same decision.
 
 ## 5. How the answers are secured
 
-**Twenty-one new test files** in `dc1c487` alone. The suite is now **37
-files and 752 tests**, and runs clean in about 8 m 45 s — four times the
+**Twenty-one new test files** in `dc1c487` alone. The suite is now **38
+files and 758 tests**, and runs clean in about 8 m 45 s — four times the
 original 2 m 45 s, because the tests added since read the regenerated
 payloads and re-run bootstraps against them rather than asserting on
 fixtures.
@@ -250,13 +249,51 @@ exist". That was wrong — `series.json` already carried `select_ci` for every
 traced candidate. The comparison was missing, not the interval, and the note
 is corrected in place rather than quietly replaced.
 
+
+**The H8 question is answered: the thesis's own figures came from the
+unscaled model, for most of their resamples.** The review marked this open
+and not a code defect, on the grounds that only the original R logs could
+settle it. The logs are not here — but the question decomposes into three
+things that are.
+
+A spill column reaches the models: `GuntersvillePrediction.R:483` and
+`:490` fit `svmLinear` and `gaussprLinear` as `TW ~ .`, so the full
+predictor set carries both, and expert selection drops `WHLA1_QS` while
+keeping `GVDA1_QS`. The slices are **rolling** 360-row windows, not
+expanding ones (`PRED_BEST_FIXED_WINDOW = True`) — the detail that lets the
+condition recur rather than clearing once and for all. And spill is flat
+over a large share of those windows:
+
+```
+reservoir record 2009-12 -> 2022-06     GVDA1_QS 44.9%   WHLA1_QS 72.1%
+  longest flat run                          314 days        419 days
+```
+
+against a 360-row window. So the rule fired, for roughly seven resamples in
+ten on the full predictor set. Those were fitted with no scaling on X or on
+`y`, which for a dot-product GP means no intercept.
+
+Two carefuls. `gaussprLinear` is the clean case; `svmLinear` carries
+caret's own `preProcess="scale"` and is exposed differently, so claiming
+both were hit identically would overstate it. And the review's framing of
+the data was slightly off without changing the conclusion: its H8 slide
+says spill "is 0 during the whole training period", and notes on the same
+slide that its Guntersville inputs were *synthetic*. On the real record
+spill is episodic — flat for long stretches, then running. That is why the
+answer is a large fraction rather than "always", and why it is not "never".
+
+This is why `constant_columns="kernlab"` is the **default** in
+`models.py` rather than an option: `"drop"` is the better model and the
+worse reproduction. PORTING_NOTES §58, AUDIT item 21,
+`tests/test_h8_thesis_exposure.py`.
+
 ## 8. Status
 
 **All twenty-two findings and the documentation block are answered, and
 nothing in the audit is open.** Three further items (26, 27, 28) were found
 by this response rather than by the review and are answered too.
 
-- 752 tests across 37 files, no failures.
+- 758 tests across 38 files, no failures.
 - Every published payload regenerated from the fixed code.
 - `main` carries the work; the response branch is merged and deleted.
 - Three stale "open" notes were found and closed by scanning for the
@@ -264,7 +301,6 @@ by this response rather than by the review and are answered too.
   items carefully and quietly accumulates *false outstanding* ones, because
   a note saying "open" is not re-read when the thing it describes closes.
 
-**Open, and not defects.** Two items remain, both judgement calls rather
-than faults, and both documented where they bite: whether to re-derive the
-pool's four-minute budget now that costs have moved (§7 above), and whether
-the thesis's published R figures came from kernlab's unscaled path (H8).
+**Open, and not a defect.** One item remains, a judgement call rather than
+a fault and documented where it bites: whether to re-derive the pool's
+four-minute budget now that costs have moved (§7 above).
