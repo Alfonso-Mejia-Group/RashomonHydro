@@ -217,45 +217,64 @@ The 160/166 split is confirmed against the regenerated sweep: of the 256
 candidates in `rashomon_assimilation.csv`, 160 have a select MSE at or below
 1.0 (ratio 0.625) and 166 at or below 1.5 (ratio 0.648).
 
-**Measured, by `scripts/20_acceptance_intervals.py`.** The three counts are
-no longer pending. Of the 47 candidates carrying a bootstrapped interval on
-the select window, at acceptance 1.5:
+**Measured, by `scripts/20_acceptance_intervals.py`, over the whole field.**
+The three counts are no longer pending. Every one of the 416 simulation
+candidates now carries a bootstrapped interval on the select window, and at
+acceptance 1.5:
 
 | | |
 |---|---|
-| inside the boundary | **44** |
-| outside it | **0** |
-| straddling it | **3** |
+| inside the boundary | **232** |
+| outside it | **161** |
+| straddling it | **23** |
 
-Set membership is decided for **44 of 47, 93.6%** — not the ~98% this
+Set membership is decided for **393 of 416, 94.5%** — not the ~98% this
 section used to claim, and the claim is corrected rather than the figure
 rounded towards it.
 
-Three things about that measurement are worth stating rather than leaving
-to be inferred.
+**What the interval adds over the point estimate.** Ranking on the point
+estimate alone puts 247 candidates inside. The interval confirms 232 of
+them, leaves 15 undecided, and **refutes none**:
 
-*It does not reproduce the old 40/11/1, and cannot.* Those were measured on
-51 candidates at acceptance 1.0. The set carrying traces is chosen by the
-top-5 union across the simplex, and finding M8 moved the acceptance
-threshold that decides it, so the population changed with the threshold.
-The 11 outside are gone because every candidate now carrying a trace is
-strong enough to clear both thresholds — the counts are identical at 1.0
-and at 1.5.
+| | inside | outside | straddles |
+|---|---|---|---|
+| point estimate says inside | 232 | 0 | 15 |
+| point estimate says outside | 0 | 161 | 8 |
+
+That empty off-diagonal is the useful result. The point estimate never
+places a candidate on the wrong side of the boundary; what it does is claim
+certainty it has not got, for 15 candidates whose interval crosses the line.
+The nearest of them has an RMSE of 1.008 against a boundary at 1.225 — a 18%
+margin on the point estimate, and still undecided once the interval is read.
+That is the specific thing a Rashomon set reported without intervals gets
+wrong: not the membership, the confidence.
+
+Three things about the measurement are worth stating rather than leaving to
+be inferred.
+
+*It does not reproduce the old 40 / 11 / 1, and cannot.* Those were measured
+on 51 candidates at acceptance 1.0. Finding M8 moved the threshold, and
+until this was built, the population carrying intervals was the top-5 union
+across the simplex — 47 candidates selected for being good, among which
+nothing was outside at either threshold. Fitting all 416 is what makes the
+161 outside visible at all; the old counts were a different question asked
+of a different set.
 
 *The interval it reads was itself wrong until this was built.*
 `block_bootstrap` kept the lag-1 block length that `_act` replaced
 elsewhere, and script 13 held a second copy of the function so the
-correction reached neither. On these traces the ACT-based block is nearly
-double the lag-1 one, median 180 rows against 93, and the intervals are
-about 10% wider. **The counts do not move** — 44/0/3 under both — which is
-the honest outcome to report: the defect was real, and on this record it
-did not reach this answer.
+correction reached neither. On the traced candidates the ACT-based block is
+nearly double the lag-1 one, median 180 rows against 93, and the intervals
+are about 10% wider. On the 47 that could be compared before and after, the
+counts did not move — which is the honest outcome to report: the defect was
+real, and on that subset it did not reach the answer.
 
-*47 of 416 is the real limit here.* The other 369 candidates carry no
-exported trace, so nothing can be said about their set membership from an
-interval. The 160/166 counts above are point estimates over all 256 of the
-sweep; these 47 are the subset for which the evidence has been asked
-whether it decides.
+*416 of 416, against 47 before.* Nothing is now excluded for want of an
+exported trace. The trace and the interval were separated precisely because
+they were never the same thing: the trace is 30 KB and exists for the plot,
+the interval is 150 bytes and is what the acceptance criterion needs. The
+160 / 166 counts earlier in this section are point estimates over a
+different, 256-candidate sweep and are not comparable to these.
 
 ---
 
@@ -918,6 +937,17 @@ identifies the code only if the working tree matched it.
    rather than 5%. That is a small-sample property of the block bootstrap,
    not a second defect, and a reader taking a "tied" verdict off this bench
    should know the interval behaves like a 90% one.
+
+   **Which way it leans, since "behaves like a 90% one" does not say.** A
+   test running at 10% against a nominal 5% separates candidates MORE often
+   than it should. So every count of the form "22 of 35 are not
+   distinguishable from the leader" is an UNDERSTATEMENT: the true tied
+   fraction is higher than the one reported. The error runs against this
+   work's own claim, which is the only direction a residual one should run
+   in an argument that the evidence does not support an ordering. It is
+   left uncalibrated deliberately -- tuning the nominal level until the
+   empirical rate hit 5% would make every such count larger, and a reader
+   can accept these numbers without having to trust that tuning.
 
 17. ~~**Three reservoir paths selected on the test set.**~~ **Fixed.**
    Review finding C6, and the deepest of the selection defects.

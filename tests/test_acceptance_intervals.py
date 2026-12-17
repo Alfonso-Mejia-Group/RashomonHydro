@@ -134,3 +134,81 @@ def test_there_is_exactly_one_block_bootstrap_in_the_tree():
         if "def block_bootstrap" in p.read_text(encoding="utf-8"):
             defs.append(p.relative_to(ROOT).as_posix())
     assert defs == ["src/rashomon/uncertainty.py"], defs
+
+
+# --------------------------------------------------------------------------- #
+# the interval is exported for everything, the trace only for what is drawn
+# --------------------------------------------------------------------------- #
+
+def _series():
+    import json
+    p = ROOT / "dashboard" / "data" / "series.json"
+    if not p.exists():
+        pytest.skip("series.json not exported")
+    return json.loads(p.read_text(encoding="utf8"))
+
+
+def test_every_candidate_carries_an_interval():
+    """The first version of this measured 47 of 416 -- the candidates that
+    reached a top 5 somewhere, which is to say the strong ones -- and found
+    nothing outside the boundary. Of course it did."""
+    import json
+    s = _series()
+    bench = json.loads((ROOT / "dashboard" / "data" / "bench.json")
+                       .read_text(encoding="utf8"))
+    n_cands = len(bench["uses"]["simulation"]["candidates"])
+    traced = {e["model_id"] for e in s["series"]["simulation"].values()}
+    bare = set(s["intervals"]["simulation"])
+    assert len(traced | bare) == n_cands
+    assert not (traced & bare), "a candidate is in both halves"
+
+
+def test_the_bare_records_carry_an_interval_and_no_trace():
+    s = _series()
+    for mid, rec in list(s["intervals"]["simulation"].items())[:40]:
+        assert "select_ci" in rec, mid
+        assert "select" not in rec and "holdout" not in rec, (
+            f"{mid} carries a trace in the interval-only half, which is the "
+            f"12 MB page this split exists to avoid")
+
+
+def test_the_traced_records_still_carry_their_arrays():
+    """The split must not have cost the plot anything."""
+    s = _series()
+    for e in list(s["series"]["simulation"].values())[:10]:
+        assert e.get("select"), e["model_id"]
+        assert e.get("select_ci"), e["model_id"]
+
+
+def test_the_published_counts_agree_with_the_verdicts():
+    import json
+    bench = json.loads((ROOT / "dashboard" / "data" / "bench.json")
+                       .read_text(encoding="utf8"))
+    half = bench["uses"]["simulation"]
+    summary = half.get("acceptance_intervals")
+    if not summary:
+        pytest.skip("script 20 has not been run")
+    from collections import Counter
+    got = Counter(c["in_rashomon_set"]["verdict"]
+                  for c in half["candidates"] if c.get("in_rashomon_set"))
+    for k in ("inside", "outside", "straddles"):
+        assert summary[k] == got[k], k
+
+
+def test_no_candidate_is_placed_on_the_wrong_side_by_its_point_estimate():
+    """Not a property of the code -- a property of this record, asserted so
+    that it is noticed if a later run breaks it. A point estimate inside the
+    boundary whose interval lies wholly outside would mean the ranking and
+    the evidence disagree about membership, which is a finding, not a nit."""
+    import json
+    bench = json.loads((ROOT / "dashboard" / "data" / "bench.json")
+                       .read_text(encoding="utf8"))
+    half = bench["uses"]["simulation"]
+    if not half.get("acceptance_intervals"):
+        pytest.skip("script 20 has not been run")
+    thr = float(half["acceptance_intervals"]["acceptance_mse"]) ** 0.5
+    bad = [c["model_id"] for c in half["candidates"]
+           if (v := c.get("in_rashomon_set"))
+           and ((v["rmse"] <= thr and v["verdict"] == "outside")
+                or (v["rmse"] > thr and v["verdict"] == "inside"))]
+    assert not bad, bad

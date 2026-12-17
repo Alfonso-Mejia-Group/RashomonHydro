@@ -64,9 +64,16 @@ def main() -> int:
         print("no simulation candidates in the bench")
         return 1
 
+    # Two sources, one meaning. `series` holds the drawable candidates, with
+    # the interval sitting beside a trace; `intervals` holds the rest, where
+    # the interval is all there is. Script 13 writes both and the distinction
+    # is about plotting, not about evidence, so this flattens them.
     entries = (series.get("series") or {}).get("simulation") or {}
     cis = {e["model_id"]: e.get(WINDOW + "_ci")
            for e in entries.values() if e.get(WINDOW + "_ci")}
+    for mid, ci in ((series.get("intervals") or {}).get("simulation") or {}).items():
+        if ci.get(WINDOW + "_ci"):
+            cis.setdefault(mid, ci[WINDOW + "_ci"])
     if not cis:
         print(f"no candidate carries a {WINDOW}_ci; re-run script 13")
         return 1
@@ -117,7 +124,7 @@ def main() -> int:
     thr = float(acceptance) ** 0.5
     print(f"acceptance MSE {acceptance} -> RMSE {thr:.4f}, on the {WINDOW} window")
     print(f"{written} of {len(cands)} candidates carry an interval "
-          f"({len(cands) - written} have no exported trace)\n")
+          f"({len(cands) - written} could not be fitted or exported)\n")
     for k in ("inside", "outside", "straddles"):
         print(f"  {k:<10} {counts[k]:>4}")
     decided = counts["inside"] + counts["outside"]

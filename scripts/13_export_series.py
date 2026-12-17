@@ -136,6 +136,13 @@ def main() -> int:
                  "on the weight simplex. Partitions match the bench exactly."),
         "frames": {},
         "series": {},
+        # Interval WITHOUT trace, for every candidate. See the note
+        # on the second pass below: script 20 needs `select_ci` and
+        # nothing else, and the 30 KB trace beside it is for the
+        # plot. Separating them is what lets set membership be
+        # measured over the whole field instead of over the subset
+        # that happens to be drawable.
+        "intervals": {},
     }
 
     # Frames are keyed by the transformation, because the moving average and the
@@ -160,8 +167,23 @@ def main() -> int:
         print(f"{use}: {len(winners)} of {len(candidates)} candidates reach "
               f"the top {args.top} somewhere on the simplex")
         payload["series"][use] = {}
+        payload["intervals"][use] = {}
 
-        for i in sorted(winners):
+        # EVERY candidate is fitted, not only the drawable ones.
+        #
+        # This loop used to run over `winners` alone, so an interval existed
+        # only for a candidate that also reached a top 5 somewhere. That made
+        # the one thing a Rashomon set needs -- is this candidate inside the
+        # acceptance boundary, and does the evidence decide it -- answerable
+        # for 47 of 416, and the 47 were selected for being good. A set whose
+        # membership is only measured over its strongest members is not a
+        # measurement of the set.
+        #
+        # The trace stays restricted, because that is a plotting decision and
+        # 416 traces is a 12 MB page. The interval is ~150 bytes and goes in
+        # `intervals`, so nothing that reads `series` sees any change.
+        for i in range(len(candidates)):
+            drawable = i in winners
             c = candidates[i]
             ma, align = int(c["ma"]), c["align"]
             fkey = f"ma{ma}|{align}"
@@ -250,6 +272,9 @@ def main() -> int:
                 obs_full = np.asarray(f[part][cfg.TARGET], dtype="float64")
                 entry[part + "_ci"] = block_bootstrap(pred - obs_full,
                                                       draws=args.draws)
+                if not drawable:
+                    # Interval only. The arrays below are what the plot reads.
+                    continue
                 entry[part] = np.round(pred, args.round).tolist()[::k]
                 if hasattr(model, "predict_sd"):
                     # include_noise=True: the PREDICTIVE band, which is the
@@ -280,14 +305,22 @@ def main() -> int:
                         inside = (np.abs(pred[seen] - obs_full[seen])
                                   <= 1.959963985 * sd[seen])
                         entry[part + "_cover95"] = round(float(np.mean(inside)), 4)
-            payload["series"][use][str(i)] = entry
-            print(f"    [{i}] {c['model_id']}")
+            if drawable:
+                payload["series"][use][str(i)] = entry
+                print(f"    [{i}] {c['model_id']}")
+            else:
+                payload["intervals"][use][c["model_id"]] = {
+                    k2: entry[k2] for k2 in ("select_ci", "holdout_ci")
+                    if entry.get(k2)
+                }
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf8")
     n = sum(len(v) for v in payload["series"].values())
+    ni = sum(len(v) for v in payload["intervals"].values())
     print(f"\nwrote {OUT}  ({OUT.stat().st_size / 1024:.0f} KB, {n} traces, "
-          f"{len(payload['frames'])} frames) in {time.time() - t0:.0f}s")
+          f"{n + ni} intervals, {len(payload['frames'])} frames) "
+          f"in {time.time() - t0:.0f}s")
     print("   rebuild the page with:  python dashboard/build.py")
     return 0
 
