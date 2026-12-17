@@ -214,20 +214,45 @@ The 160/166 split is confirmed against the regenerated sweep: of the 256
 candidates in `rashomon_assimilation.csv`, 160 have a select MSE at or below
 1.0 (ratio 0.625) and 166 at or below 1.5 (ratio 0.648).
 
-> _Still pending, and the earlier note about it was wrong._ Of 51 candidates
-> carrying intervals, 40 were inside, 11 outside, and 1 straddled — **at
-> 1.0**. That note said the counts "are regenerated with the next dashboard
-> export". The export has now been run twice and they are not, because
-> nothing in the pipeline writes a per-candidate interval on MSE: the sweep
-> carries point estimates, and the `vs_leader` intervals the payload does
-> carry are leader COMPARISONS, not distances from the acceptance boundary.
-> Recomputing these three numbers needs a bootstrap that does not currently
-> exist, not a re-run of one that does.
->
-> The qualitative claim — that set membership is determined for ~98% of the
-> field — is not in doubt, because the boundary sits well clear of the mass
-> of candidates at both thresholds. The three counts are threshold-dependent
-> and stay marked until something measures them.
+**Measured, by `scripts/20_acceptance_intervals.py`.** The three counts are
+no longer pending. Of the 47 candidates carrying a bootstrapped interval on
+the select window, at acceptance 1.5:
+
+| | |
+|---|---|
+| inside the boundary | **44** |
+| outside it | **0** |
+| straddling it | **3** |
+
+Set membership is decided for **44 of 47, 93.6%** — not the ~98% this
+section used to claim, and the claim is corrected rather than the figure
+rounded towards it.
+
+Three things about that measurement are worth stating rather than leaving
+to be inferred.
+
+*It does not reproduce the old 40/11/1, and cannot.* Those were measured on
+51 candidates at acceptance 1.0. The set carrying traces is chosen by the
+top-5 union across the simplex, and finding M8 moved the acceptance
+threshold that decides it, so the population changed with the threshold.
+The 11 outside are gone because every candidate now carrying a trace is
+strong enough to clear both thresholds — the counts are identical at 1.0
+and at 1.5.
+
+*The interval it reads was itself wrong until this was built.*
+`block_bootstrap` kept the lag-1 block length that `_act` replaced
+elsewhere, and script 13 held a second copy of the function so the
+correction reached neither. On these traces the ACT-based block is nearly
+double the lag-1 one, median 180 rows against 93, and the intervals are
+about 10% wider. **The counts do not move** — 44/0/3 under both — which is
+the honest outcome to report: the defect was real, and on this record it
+did not reach this answer.
+
+*47 of 416 is the real limit here.* The other 369 candidates carry no
+exported trace, so nothing can be said about their set membership from an
+interval. The 160/166 counts above are point estimates over all 256 of the
+sweep; these 47 are the subset for which the evidence has been asked
+whether it decides.
 
 ---
 

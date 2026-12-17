@@ -106,6 +106,25 @@ def block_bootstrap(err, ref_err=None, draws: int = 2000,
 
     `ref_err` makes it a PAIRED comparison: the same resampled indices are
     applied to both series, so the shared difficulty of each hour cancels.
+
+    THE BLOCK LENGTH WAS WRONG HERE LONGER THAN ANYWHERE ELSE. `_act`'s
+    docstring says "both bootstraps below used to take it from the LAG-1
+    correlation alone" and names the two it fixed; this was the third, and
+    it kept `-1/log|a1|` while they moved on. On the reservoir traces the
+    ACT-based block is a median 1.53x the lag-1 one and up to 2.66x, so
+    every `select_ci` and `holdout_ci` this has written to `series.json`
+    was narrower than the correlation in the series supports.
+
+    The series whose correlation matters is the SQUARED error, because the
+    mean of that is what the RMSE is the root of. The signed residual is
+    not the thing being averaged, and on this record it decorrelates faster
+    than its own square.
+
+    `acf1` is still reported, because it describes the record and a reader
+    who has been looking at it should not find it silently gone, but it no
+    longer sets the block or the effective n. `n_eff` is now `n / act`,
+    which is what an integrated autocorrelation time means, rather than the
+    AR(1) expression that only agrees with it for an AR(1).
     """
     err = np.asarray(err, dtype="float64")
     err = err[np.isfinite(err)]
@@ -113,19 +132,21 @@ def block_bootstrap(err, ref_err=None, draws: int = 2000,
     if n < 40:
         return {}
 
+    sq = err ** 2
+    act = _act(sq)
+    block = int(min(max(round(_BLOCK_FACTOR * act), _BLOCK_FLOOR_HOURLY),
+                    max(n // 8, _BLOCK_FLOOR_HOURLY)))
+
     a1 = float(np.corrcoef(err[:-1], err[1:])[0, 1])
     if not np.isfinite(a1):
         a1 = 0.0
-    tau = -1.0 / np.log(abs(a1)) if 0.0 < abs(a1) < 1.0 else 1.0
-    block = int(min(max(3.0 * tau, 10), max(n // 8, 10)))
-    n_eff = n * (1 - abs(a1)) / (1 + abs(a1))
+    n_eff = n / max(act, 1.0)
 
     rng = np.random.default_rng(seed)
     nb = int(np.ceil(n / block))
     starts = rng.integers(0, n - block + 1, size=(draws, nb))
     idx = (starts[:, :, None] + np.arange(block)).reshape(draws, -1)[:, :n]
 
-    sq = err ** 2
     boots = np.sqrt(sq[idx].mean(axis=1))
     lo, hi = np.percentile(boots, [2.5, 97.5])
 
@@ -134,6 +155,7 @@ def block_bootstrap(err, ref_err=None, draws: int = 2000,
         "rmse_lo": round(float(lo), 4),
         "rmse_hi": round(float(hi), 4),
         "acf1": round(a1, 4),
+        "act": round(float(act), 2),
         "n": int(n),
         "n_eff": int(round(n_eff)),
         "block": block,
@@ -148,6 +170,33 @@ def block_bootstrap(err, ref_err=None, draws: int = 2000,
         out["vs_ref_lo"] = round(float(dlo), 5)
         out["vs_ref_hi"] = round(float(dhi), 5)
     return out
+
+
+def acceptance_verdict(rmse_lo: float, rmse_hi: float,
+                       acceptance_mse: float) -> str:
+    """Where a candidate's RMSE interval sits against the Rashomon boundary.
+
+    The acceptance criterion is stated on MSE and the bootstrap reports
+    RMSE, so the comparison happens on one scale or the other and this
+    takes the root rather than squaring an interval end -- squaring is the
+    same answer here, both being positive, but the root is the direction
+    the criterion reads in and costs nothing.
+
+    `inside` means the whole interval satisfies the criterion, `outside`
+    that none of it does, `straddles` that the evidence does not decide.
+    The boundary itself belongs to `inside`, because the criterion is
+    MSE <= acceptance: an interval ending exactly on it is entirely within
+    the set. The other end is not symmetric for the same reason -- an
+    interval STARTING exactly on the boundary contains a point that
+    satisfies the criterion, so it straddles rather than sitting outside.
+    The asymmetry is in the `<=`, not in the arithmetic.
+    """
+    thr = float(acceptance_mse) ** 0.5
+    if rmse_hi <= thr:
+        return "inside"
+    if rmse_lo > thr:
+        return "outside"
+    return "straddles"
 
 
 def leader_verdicts(residuals: dict, leader_id: str, draws: int = 2000,
