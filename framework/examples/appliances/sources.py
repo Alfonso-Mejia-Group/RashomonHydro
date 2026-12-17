@@ -199,7 +199,7 @@ class AppliancesSource:
                       "house', Energy and Buildings 140, 2017"),
             "weather_permission": ("Reliable Prognosis (rp5.ru), per the "
                                    "dataset page"),
-            "path": str(self.csv),
+            "path": _paths.portable(self.csv, _paths.data_root(ROOT)),
             "timezone": TZ,
             "resolution": "10 minutes",
             "known_quirks": [

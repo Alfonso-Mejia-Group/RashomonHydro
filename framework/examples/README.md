@@ -91,28 +91,36 @@ Held-out window April 20 to May 27, with the manifest's moving averages
 applied and its embargo enforced. The headline is a negative result and is
 reported as one.
 
-> **The figures in this section have not been re-measured since the ranking
-> fix.** They were produced before candidates were ranked on the selection
-> window rather than the window the verdicts are read from, and the review
-> found they no longer reproduce. They are left in place, marked, rather
-> than deleted (which would hide what the example is for) or silently
-> refreshed from a run that has not happened. The example takes about two
-> hours; the numbers return with the next full regeneration.
+> **Re-measured 2026-12-17**, on the run that followed the ranking fix.
+> The figures below are from that run and no longer carry a pending notice.
 >
-> The DIRECTION of both results — that almost nothing beats the weekly
-> average, and that the decoys are declined — is not in doubt. The decimals
-> are.
+> Two things are worth saying before the tables. The held-out RMSEs barely
+> moved — the reference is 89.6 Wh in both the old numbers and the new —
+> because the ranking fix changed which window the RANKING reads, not what
+> the held-out window scores. The axis scores moved a great deal, because
+> the metric repairs (H1, H2, H4, H5) and the eligibility rule landed
+> between the two runs.
+>
+> The run also produced a result the earlier text could not: at the
+> manifest's declared acceptance of 4,900 Wh², the best candidate reaches
+> **9,172 Wh², 1.87× the requirement**, so the appliances example now has
+> an **empty Rashomon set**. Every candidate below is ranked; none is
+> endorsed.
 
-| | RMSE |
+| | RMSE on the held-out window |
 |---|---|
 | weekday-hour reference | **89.6 Wh** |
-| train mean (a dumber baseline) | 90.1 Wh |
-| Ridge, 24 raw sensors | 96.1 Wh — skill **−0.149** |
-| RandomForest, 24 raw sensors | 169.2 Wh — skill **−2.564** |
+| Ridge, 24 raw sensors (`indoor_weather`) | 96.1 Wh — skill **−0.151** |
+| RandomForest, 24 raw sensors | 168.7 Wh — skill **−2.550** |
 
-**Almost nothing beats a weekly average.** Smoothing helps a little — Ridge
-on the 1-hour-averaged sensor sets reaches skill 0.015, the only positive
-value in 24 candidates — and that is the honest size of the effect. A
+The trivial predictors are checked separately and reported as a skill floor:
+neither a constant train mean nor persistence beats the reference, which is
+what makes it usable as one.
+
+**Almost nothing beats a weekly average.** Smoothing helps a little —
+**21 of 132 candidates** clear the reference on the selection window at all,
+every one of them on a 1-hour-averaged sensor set, and the best reaches
+skill **+0.045** — and that is the honest size of the effect. A
 leaderboard ranking these models against *each other* would have crowned
 RandomForest while it was three times worse than doing nearly nothing, which
 is the case for scoring against a reference rather than a peer group.
@@ -122,24 +130,34 @@ is the case for scoring against a reference rather than a peer group.
 `rv1` and `rv2` are the dataset's own planted random columns. Each pair below
 is the same feature set with and without them:
 
+Each figure is the mean over the eleven learners fitted on that set.
+
 | | accuracy | sensor_burden | overall |
 |---|---|---|---|
-| `indoor_weather` | 0.271 | 0.536 | **0.420** |
-| `indoor_decoys` | 0.270 | 0.522 | 0.415 |
-| `indoor_weather+ma24r` | 0.341 | 0.362 | **0.387** |
-| `indoor_decoys+ma24r` | 0.337 | 0.333 | 0.376 |
-| `indoor_weather+ma1r` | 0.288 | 0.362 | **0.366** |
-| `indoor_decoys+ma1r` | 0.295 | 0.333 | 0.359 |
+| `indoor_weather` | 0.034 | 0.083 | 0.000 |
+| `indoor_decoys` | 0.033 | 0.000 | 0.000 |
+| `indoor_weather+ma24r` | 0.026 | 0.083 | 0.000 |
+| `indoor_decoys+ma24r` | 0.031 | 0.000 | 0.000 |
+| `indoor_weather+ma1r` | 0.038 | 0.083 | **0.208** |
+| `indoor_decoys+ma1r` | 0.040 | 0.000 | 0.182 |
 
-Accuracy moves by at most 0.007 either way; sensor burden falls every time;
-overall falls every time. Three independent replications on real
-third-party data, with decoys this project did not plant.
+**Sensor burden falls every time** — 0.083 to 0.000, in all three pairs.
+Overall falls where it can be seen at all, 0.208 to 0.182; on the other two
+pairs both members score 0.000 because neither clears the skill floor, so
+the comparison has nothing to separate.
+
+Accuracy moves by at most 0.005 and **not always in the same direction** —
+twice the decoy set scores marginally higher. That is the honest reading:
+on accuracy alone two random columns are indistinguishable from noise in
+either direction, which is precisely why the decision cannot rest on the
+accuracy axis. It is the burden axis that declines them, every time.
 
 ### The most accurate candidate is not selected
 
-`indoor_weather+ma24r` has the best accuracy score in the pool at 0.341 and
-ranks **ninth of twelve**. The winner, `weather_only+ma24r`, scores 0.245 on
-accuracy and wins on 12 inputs instead of 48. Whether that trade is right
+`Ridge - indoor_decoys+ma1r` has the best accuracy score among the eligible
+candidates at 0.016 and ranks **nineteenth of twenty-one**. The winner,
+`Lasso - indoor_only+ma1r`, scores 0.010 on accuracy and wins on 36 inputs
+instead of 52. Whether that trade is right
 depends on what the building operator is optimising — which is the point.
 The weights are an input, not a detail.
 
