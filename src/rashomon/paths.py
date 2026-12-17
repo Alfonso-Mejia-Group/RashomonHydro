@@ -39,6 +39,37 @@ def data_root(repo_root: Path) -> Path:
     return Path(raw.strip()).expanduser().resolve()
 
 
+def portable(p, root: Path | None = None) -> str:
+    """A path that says which file, without saying whose machine.
+
+    `describe()` dicts are PUBLISHED. `export.build_payload` copies one into
+    bench.json whole, and the page ships it, so an absolute path in one puts
+    somebody's home directory into a shared artefact. The adapters already
+    knew this -- `guntersville.sources.describe` carries a comment refusing
+    to add `data_root` beside `sources` for exactly that reason -- while
+    `sources` itself held four copies of the same prefix.
+
+    What a reader needs from the field is WHICH file under the data root the
+    record came from; the prefix answers nothing, because the fingerprint is
+    what identifies the record and it names no machine. So under the root
+    the answer is the relative path, written with forward slashes so one
+    record describes itself identically on every platform. Outside the root
+    -- a file somebody pointed at directly -- there is no prefix to strip
+    and the bare name is what remains.
+
+    Deliberately not an error when the path is outside the root: an adapter
+    handed a file elsewhere should still describe itself, and degrading to
+    the name is a smaller loss than refusing to publish provenance at all.
+    """
+    q = Path(p)
+    base = Path(root) if root is not None else data_root(Path.cwd())
+    try:
+        rel = Path(os.path.realpath(q)).relative_to(os.path.realpath(base))
+    except (ValueError, OSError):
+        return q.name
+    return "<data_root>/" + rel.as_posix() if rel.parts else "<data_root>"
+
+
 def explain(missing: Path) -> str:
     """One sentence naming the variable, for a 'not found' message.
 

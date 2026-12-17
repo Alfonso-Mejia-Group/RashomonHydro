@@ -210,12 +210,24 @@ this audit read the narrower one (review finding M8). On the 256-candidate
 assimilation sweep the two differ by six candidates: 160 inside at 1.0,
 166 at 1.5, a ratio of 0.625 against 0.648.
 
-> _Pending re-measurement._ Of 51 candidates carrying intervals, 40 were
-> inside, 11 outside, and 1 straddled — **at 1.0**. The qualitative claim
-> that set membership is determined for ~98% of the field is not expected to
-> move, because the boundary sits well clear of the mass of candidates in
-> both places, but the three counts are threshold-dependent and have not been
-> recomputed. They are regenerated with the next dashboard export.
+The 160/166 split is confirmed against the regenerated sweep: of the 256
+candidates in `rashomon_assimilation.csv`, 160 have a select MSE at or below
+1.0 (ratio 0.625) and 166 at or below 1.5 (ratio 0.648).
+
+> _Still pending, and the earlier note about it was wrong._ Of 51 candidates
+> carrying intervals, 40 were inside, 11 outside, and 1 straddled — **at
+> 1.0**. That note said the counts "are regenerated with the next dashboard
+> export". The export has now been run twice and they are not, because
+> nothing in the pipeline writes a per-candidate interval on MSE: the sweep
+> carries point estimates, and the `vs_leader` intervals the payload does
+> carry are leader COMPARISONS, not distances from the acceptance boundary.
+> Recomputing these three numbers needs a bootstrap that does not currently
+> exist, not a re-run of one that does.
+>
+> The qualitative claim — that set membership is determined for ~98% of the
+> field — is not in doubt, because the boundary sits well clear of the mass
+> of candidates at both thresholds. The three counts are threshold-dependent
+> and stay marked until something measures them.
 
 ---
 
@@ -753,11 +765,16 @@ identifies the code only if the working tree matched it.
    of known differences that is not reread is worse than no list, because
    it is believed.
 
-   NOT FIXED, MARKED. The appliances example's two result tables do not
-   reproduce -- they predate the ranking fix. Re-measuring costs a full
-   example run, so they carry a notice saying so rather than being deleted
-   or refreshed from a run that has not happened. The direction of both
-   results is not in doubt; the decimals are.
+   FIXED 2026-12-17. The appliances example's two result tables predated
+   the ranking fix and carried a notice saying so rather than being deleted
+   or refreshed from a run that had not happened. That run has happened.
+   The held-out RMSEs barely moved -- the reference is 89.6 Wh in both --
+   because the ranking fix changed which window the RANKING reads, not what
+   the held-out window scores. The axis scores moved a great deal, because
+   the metric repairs landed between the two runs. Both tables are now the
+   measured ones, and the run added a result the old text could not carry:
+   at the declared acceptance of 4,900 Wh the best candidate reaches 9,172,
+   so that example's Rashomon set is EMPTY.
 
    The R originals' own assumptions -- three mutually incompatible
    `setwd` paths under the author's home, and `num_var <- ncol(train_sim)-3`

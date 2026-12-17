@@ -299,20 +299,26 @@ class TaildeckSource:
         return {
             "name": "Guntersville Taildeck (Browns Ferry)",
             "synthetic": self.synthetic,
-            # No `data_root` beside this. It would be a second copy of the
-            # absolute path already in `sources` below, and this dict is
-            # published: `export.build_payload` puts it in bench.json whole.
-            # One copy of somebody's home directory in a shared artefact is
-            # one more than the provenance needs; the fingerprint is what
+            # No `data_root` beside this, and no absolute path inside
+            # `sources` below either. This dict is published --
+            # `export.build_payload` puts it in bench.json whole -- and one
+            # copy of somebody's home directory in a shared artefact is one
+            # more than the provenance needs. The fingerprint is what
             # identifies the record, and it names no machine.
+            #
+            # The comment used to stop at refusing a SECOND copy while four
+            # first copies sat in `sources`, which is the shape of defect
+            # this review keeps finding: a stated principle applied to the
+            # change in front of it and not to the code beside it.
             "fingerprint": self._fingerprint(),
             "target": cfg.TARGET,
             "timezone": getattr(cfg, "TZ", "America/Chicago"),
             "sources": {
-                "reservoir": str(cfg.RESERVOIR_CSV),
-                "met": str(cfg.MET_CSV),
-                "depth_temps": str(cfg.DEPTH_TEMP_CSV),
-                "target": str(cfg.TW_CSV),
+                "reservoir": _paths.portable(cfg.RESERVOIR_CSV, cfg.DATA_ROOT),
+                "met": _paths.portable(cfg.MET_CSV, cfg.DATA_ROOT),
+                "depth_temps": _paths.portable(cfg.DEPTH_TEMP_CSV,
+                                               cfg.DATA_ROOT),
+                "target": _paths.portable(cfg.TW_CSV, cfg.DATA_ROOT),
             },
             # Public data. This said "redistribution UNRESOLVED" while the
             # question was genuinely open, which was the right thing to
