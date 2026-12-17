@@ -2,7 +2,8 @@
 
 Review: `rashomon-bench_code_review_v2` — twenty-two findings plus a
 documentation block.
-Prepared 2026-12-16 on branch `review-response-2026-12`.
+Prepared 2026-12-16 on branch `review-response-2026-12`; merged to `main`
+and kept current since. Last revised 2026-12-17.
 
 Every finding is answered. Each is probed by a test rather than described in
 prose, and every probe was checked against the broken code as well as the
@@ -44,7 +45,12 @@ fixed code, so a test that cannot fail is caught before it is trusted.
   and discards the sd — which is exactly why it survived.
 - **H8** — kernlab stops scaling *every* column and `y` when any one is
   constant. The port skipped only the offending column, so 5 of 8 feature sets
-  differed from R: GP by up to 0.25 °C, SVM by up to 1.0.
+  differed from R: GP by up to 0.25 °C, SVM by up to 1.0. Pinned twice — the
+  behaviour the rule implies, and the numbers kernlab 0.9.33 under R 4.6.2
+  actually produced. **One question here is open and is not a code defect:**
+  if the original R run emitted `constant. Cannot scale data.`, then the
+  thesis's own published figures came from the unscaled path. Only the
+  original R logs can settle that, and nothing in this repository can.
 
 ## 3. The eight mediums
 
@@ -89,8 +95,11 @@ evidence while making the same decision.
 
 ## 5. How the answers are secured
 
-**Twenty-one new test files** in `dc1c487` alone (35 in the suite now), plus
-edits to five existing ones. The full suite runs clean in about 2 m 45 s.
+**Twenty-one new test files** in `dc1c487` alone. The suite is now **37
+files and 752 tests**, and runs clean in about 8 m 45 s — four times the
+original 2 m 45 s, because the tests added since read the regenerated
+payloads and re-run bootstraps against them rather than asserting on
+fixtures.
 
 **Reversion controls.** For M4, M6, M7 and the documentation block, a control
 copies the tree, undoes each fix in turn by exact source substitution, and
@@ -100,7 +109,8 @@ one vacuous test of mine, where a linear synthetic trend made a three-point
 cell mean identical to a 168-hour lookback, so the assertion could not fail.
 The M4 control's nine mechanisms all came back distinct and non-empty.
 
-**Write-ups.** PORTING_NOTES §36 and §41–53; AUDIT items 14–25. These include
+**Write-ups.** PORTING_NOTES §36, §41–53 and §54–57; AUDIT items 14–28.
+These include
 a coincidence named rather than left to mislead: 160 and 166 of 256 appear
 twice for unrelated reasons, and an earlier draft cited one as corroboration
 for the other.
@@ -143,20 +153,118 @@ rather than quietly dropped:
   258,965 rows, it scores select 1.264 / hold-out 1.091 against persistence's
   1.519 / 1.611.
 
-## 7. Status
+## 7. What happened after this was written
 
-- Regeneration of every published payload is **in progress** (script 15 of the
-  chain, roughly a fifth through its 53 pooled candidates). It refreshes
-  `bench.json` and `series.json`, the appliances README tables, AUDIT §5's
-  counts, the M6 collapse and the building `sources.py` table.
-- PORTING_NOTES §54 and AUDIT item 26, which write up the search above, are
-  drafted and land with that run.
-- **Known limitation to carry forward:** the forecast candidate pool is pinned
-  by `forecast_pool.json` to timings measured 2026-12-02 at a 4-minute budget,
-  under the 1536-hour window. The uncapped window costs about 20% more per fit,
-  so those 43 exclusions were judged against a budget that no longer matches
-  what the surviving designs cost. The pin is frozen deliberately, for
-  determinism — but it means `bench.json`'s forecast half will not contain the
-  `per-lead-band-1h+anchor` design. The Rashomon argument above is sourced from
-  the search and the anchor probe, not from the bench, so it stands; the note
-  says so explicitly.
+The response above was prepared while the regeneration was still running.
+It has since finished, and the work it uncovered is recorded here rather
+than left to be inferred from the commit log.
+
+**The regeneration completed.** Every published payload was rebuilt: the
+bench, both series files, the appliances README tables, the M6 collapse and
+the building `sources.py` table. Three findings came out of reading its
+output, none of them in the original review:
+
+- **Item 26 — a forecast design chosen from six days.** M4's fix invalidated
+  the design decision M4's own slice had supported. Re-run properly, the
+  1536-hour training window was the worst of five for all eight
+  architectures, and `TRAIN_WINDOW_HOURS` is now `None`. Three further
+  claims did not survive and were rewritten rather than dropped (§6 above).
+
+- **Item 27 — a verdict that could only point one way.** Script 16 and the
+  dashboard both printed *"worse than leader"* for any distinguishable
+  candidate, regardless of the sign of the difference. The stored data was
+  correct throughout, so no re-score was needed — but **five candidates
+  across both halves beat the model the page ranks first, and none was
+  marked.** The caption had been correct only while the leader was crowned
+  on the block it was measured on; C5 and C6 ended that and the caption
+  outlived them.
+
+- **Item 28 — the pool was re-timed, and deliberately not re-pinned.** See
+  below; this closes the limitation the previous version of this section
+  carried forward.
+
+**Set membership is now measured, not asserted.** AUDIT §5 had carried three
+counts — candidates inside the acceptance boundary, outside it, straddling
+it — under a note promising they would be recomputed by the next export.
+Two exports later they had not been, because nothing anywhere compared an
+interval to the threshold. A Rashomon set is *defined* by a threshold, so a
+page reporting point estimates against one reports a decision it has not
+shown the evidence can make.
+
+The intervals already existed; `select_ci` has been in `series.json` all
+along. What did not exist was the comparison, and the first version of it
+asked the wrong population — the 47 candidates carrying a plottable trace,
+which are the top-5 union across the simplex and therefore selected for
+being good. It found nothing outside the boundary, which was the selection
+showing through rather than a result. Separating the interval (~150 bytes)
+from the trace (~30 KB) let every candidate be asked:
+
+```
+inside     232
+outside    161      decided for 393 of 416, 94.5%
+straddles   23
+```
+
+The point estimate alone puts 247 inside. The interval confirms 232, leaves
+15 undecided and **refutes none** — it never places a candidate on the wrong
+side of the line; it claims certainty it has not got. The nearest undecided
+candidate has an RMSE of 1.008 against a boundary at 1.225, an 18% margin
+that looks safe and is not. For an argument that the Rashomon set is large
+and that choosing inside it needs a goal, **23 is the number that matters**.
+
+Building that comparison also turned up a third copy of the block bootstrap.
+`_act`'s docstring says *"both bootstraps below used to take it from the
+LAG-1 correlation alone"* and names the two it fixed; there were three, and
+script 13 held a second copy of the function so the correction reached
+neither. The ACT-based block is nearly double the lag-1 one — median 180
+rows against 93, intervals about 10% wider. **The counts do not move.** The
+defect was real and on this record it did not reach the answer, which is
+the direction that deserves writing down.
+
+**The pinned pool: resolved by measuring, not by changing.** The previous
+version of this section carried the pin forward as a known limitation, on
+the estimate that the uncapped window costs "about 20% more per fit". That
+estimate was wrong — on the expensive learners it is orders of magnitude.
+SVR-linear and MLP do not finish a *two-origin* probe inside a 60-second
+ceiling, having been cheap enough on 2026-12-02 to sit inside the bench.
+
+Re-timed under the constants in force, a re-pin at the same four-minute
+budget keeps **43 pairs where the pin keeps 53** — removing eleven, adding
+one. Several of the eleven are analysed and cited in this document.
+**43 is C2's own number:** C2 pinned the pool because an unpinned
+regeneration returned 43 where the committed bench had 55, and
+`taxonomy.py` min-max normalises against the pool in contention, so a
+shrinking pool silently rescales every surviving candidate. A re-pin arrives
+there by a different route and lands on the same harm.
+
+It also buys nothing: `per-lead-band-1h+anchor` stays excluded for *every*
+learner, the cheapest at ~804 s against a 240 s budget. What was stale was
+the budget, not the pool. So the pool is **unchanged**, the published
+55-candidate bench is intact, and the exclusion is now justified by a timing
+taken under the current constants rather than by one taken under constants
+that are gone. PORTING_NOTES §57, AUDIT item 28.
+
+**One correction to this document's own earlier claim.** An interim version
+of AUDIT §5 said the counts needed "a bootstrap that does not currently
+exist". That was wrong — `series.json` already carried `select_ci` for every
+traced candidate. The comparison was missing, not the interval, and the note
+is corrected in place rather than quietly replaced.
+
+## 8. Status
+
+**All twenty-two findings and the documentation block are answered, and
+nothing in the audit is open.** Three further items (26, 27, 28) were found
+by this response rather than by the review and are answered too.
+
+- 752 tests across 37 files, no failures.
+- Every published payload regenerated from the fixed code.
+- `main` carries the work; the response branch is merged and deleted.
+- Three stale "open" notes were found and closed by scanning for the
+  markers. The pattern is worth stating: the audit strikes through its fixed
+  items carefully and quietly accumulates *false outstanding* ones, because
+  a note saying "open" is not re-read when the thing it describes closes.
+
+**Open, and not defects.** Two items remain, both judgement calls rather
+than faults, and both documented where they bite: whether to re-derive the
+pool's four-minute budget now that costs have moved (§7 above), and whether
+the thesis's published R figures came from kernlab's unscaled path (H8).
