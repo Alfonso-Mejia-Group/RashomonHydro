@@ -4624,28 +4624,70 @@ on this record it did not reach this answer. A fix that changes nothing
 visible is still a fix; reporting it as though it rescued a number would be
 the same inflation this review keeps finding.
 
-### 56.3 What the counts actually say, and what they cannot
+### 56.3 Measuring 47 of 416 was measuring the wrong thing
 
-Set membership is decided for 44 of 47, **93.6%**, against the ~98% section
-5 used to claim. The claim is corrected rather than the figure rounded
-towards it.
+The first version of this answered the question for the candidates that
+carried an exported trace -- 47 of 416, the top-5 union across the simplex.
+It reported 44 inside, 0 outside, 3 straddling, and the zero should have
+been the tell. A set whose membership is only measured over its strongest
+members is not a measurement of the set; the 47 were selected for reaching a
+top 5 somewhere, so of course none of them fell outside an acceptance
+boundary.
 
-The old 40 / 11 / 1 does not reproduce and cannot. Those were measured on
-51 candidates at acceptance 1.0, and the population carrying traces is
-chosen by the top-5 union across the simplex -- which finding M8 moved when
-it corrected the threshold. The eleven outside are gone because every
-candidate now carrying a trace clears both thresholds; the counts are
-identical at 1.0 and at 1.5.
+What made that restriction look natural is that the interval lived inside
+the trace record, and the trace is expensive -- about 30 KB a candidate, so
+416 of them is a 12 MB page. But the acceptance criterion never needed the
+trace. It needs `select_ci`, which is about 150 bytes. Separating the two is
+the whole fix: script 13 now fits every candidate, writes the trace for the
+drawable 47 into `series`, and the interval for all 416 into a new
+`intervals` block. `series.json` grew from 1,429 KB to 1,541 KB, the export
+from 47 s to 457 s, and nothing that reads `series` changed at all.
 
-And 47 of 416 is the real limit. The other 369 carry no exported trace, so
-nothing can be said about their membership from an interval at all. The
-160/166 counts in section 5 are point estimates over the whole 256-candidate
-sweep; these 47 are the subset the evidence has been asked to decide.
+Over the whole field, at acceptance 1.5 on the select window:
+
+    inside     232
+    outside    161
+    straddles   23      decided for 393 of 416, 94.5%
+
+### 56.4 What the interval adds, stated precisely
+
+Ranking on the point estimate alone puts 247 candidates inside. The interval
+confirms 232, leaves 15 undecided, and refutes none:
+
+    point says inside   ->  232 inside,   0 outside,  15 straddling
+    point says outside  ->    0 inside, 161 outside,   8 straddling
+
+The empty off-diagonal is the result worth having. The point estimate never
+puts a candidate on the WRONG side of the boundary -- what it does is claim
+certainty it has not got, for 15 candidates whose interval crosses the line.
+The nearest of those has an RMSE of 1.008 against a boundary at 1.225. On
+the point estimate that is an 18% margin and looks safe; read as an interval
+it is undecided.
+
+So the honest summary of what intervals bought here is narrow and worth
+stating in that form: they did not move any candidate across the boundary,
+they identified 23 whose position the evidence does not establish. For a
+paper whose argument is that a Rashomon set is large and that choosing
+within it needs a goal rather than a loss, the number that matters is 23 --
+the candidates where even the membership question is open.
+
+### 56.5 The old counts, and why they do not reconcile
+
+The 40 / 11 / 1 in AUDIT section 5 was 51 candidates at acceptance 1.0. It
+does not reconcile with 232 / 161 / 23 and should not be made to. Three
+things differ: the threshold (M8 moved it to 1.5), the population (47
+drawable candidates then, 416 now), and the method (point estimates against
+a line, versus intervals against it). The section says so rather than
+presenting a series of numbers that look like a trend.
+
+The 160 / 166 of 256 counts elsewhere in section 5 are a different sweep
+again, and are point estimates. Also not comparable, also said so.
 
 Pinned by `tests/test_acceptance_intervals.py`: the classifier in all three
-directions and on both sides of the boundary, the MSE/RMSE conversion
-(an RMSE of 1.22 passes at 1.5 and fails at 1.0, and comparing against the
-raw acceptance number would get both wrong), that the block now comes from
-the ACT of the squared error and differs from what the lag-1 rule gives,
-that a more correlated series gets a longer block and a wider interval, and
-that exactly one definition of `block_bootstrap` exists in the tree.
+directions and on both sides of the boundary, the MSE/RMSE conversion (an
+RMSE of 1.22 passes at 1.5 and fails at 1.0, and comparing against the raw
+acceptance number would get both wrong), that the block comes from the ACT
+of the squared error and differs from what the lag-1 rule gives, that a more
+correlated series gets a longer block and a wider interval, that exactly one
+definition of `block_bootstrap` exists in the tree, and that every candidate
+carries an interval while only the drawable ones carry a trace.
