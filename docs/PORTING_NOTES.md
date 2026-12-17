@@ -1825,7 +1825,10 @@ searching jointly:
 
 If that ordering survives on the real archive, the paper's conclusion is not
 "which architecture" but "architecture is the least important of the three
-choices, and the most expensive to get wrong operationally". That is exactly the
+choices, and the most expensive to get wrong operationally". (It half
+survived. Section 54.6 has the comparison: right about magnitude, wrong about
+which window wins, and blind to the recursive-versus-direct gap, which turns
+out to be the one architectural choice that does move the number.) That is exactly the
 kind of statement the Rashomon framing exists to license -- and it has to be
 checked against the block-bootstrap interval (section 18.3) before it is made,
 which the script's closing line points at.
@@ -4031,9 +4034,9 @@ four-origin cadence.
 
 Script 14 took `origins[:cap]` -- the EARLIEST cap origins -- so the design
 was chosen from the front of the record: **120 of 943 eligible, 29 days of
-one season against 235 days and eight months available.** This is the defect
-whose consequences are still being re-measured; see the note on the
-`comparison_set` docstring in `guntersville/forecast.py`.
+one season against 235 days and eight months available.** This is the defect whose
+consequences section 54 measures: re-run on origins that span the record, the
+search reverses its own answer about the training window.
 
 And one found on the way: `--synthetic`, the mode the script's own docstring
 offers for "checking the wiring", crashed for every anchored architecture,
@@ -4159,3 +4162,408 @@ The measurement does, and where the two disagree the run says so.
 That distinction is the general lesson of this whole review response in one
 line: what a component says about itself is a hypothesis, and the run is the
 only thing that can confirm it.
+
+## 54. What the spread-out search actually said (2026-12-15)
+
+Section 50 closed by saying the consequences of the M4 origin-selection defect
+were "still being re-measured". This is the measurement. `scripts/14` now
+spreads its origins, so the forecast design search was re-run properly: **120
+cells, 237 origins spread 2021-10-04 to 2024-09-24, 28,598 to 28,725 scored
+rows per cell, 9 h 04 m**. The artifact is
+`cfg.OUTPUT_DIR/forecast_search.csv`.
+
+The design the repository had been shipping came from the 2026-10-02 run: at
+most 24 origins, taken from the front of the archive, with `refit_every`
+holding one value in all 70 rows. Six days of early spring, chosen before the
+archive had much history behind it.
+
+### 54.1 The window answer inverts
+
+`scripts/15` carried this comment: "1536 h (4 horizons) was best for every
+architecture, by a wide margin."
+
+It was the **worst** of the five windows tried, for every architecture. At
+`refit_every` 12, RMSE in degC:
+
+    train window        4 hzn    8 hzn   16 hzn   32 hzn   no cap
+    autoregressive      2.1879   1.2734   1.0609   1.0439   1.0403
+    single+anchor       2.1060   1.9986   1.8511   1.6544   1.6180
+    lead-as-feature+a   2.1169   1.9994   1.8510   1.6544   1.6179
+    per-lead-band-24h   2.3357   2.1391   2.0285   1.6957   1.6677
+    per-lead-band-6h    2.3399   2.1397   2.0297   1.6961   1.6680
+    per-lead-band-1h    2.3408   2.1395   2.0290   1.6952   1.6672
+
+Monotone, every row, in the same direction. `TRAIN_WINDOW_HOURS` moves from
+1536 to `None`.
+
+Why the first search got it backwards is not a mystery once the origin set is
+named. Those 24 origins sat at the FRONT of a record starting 2021-07-15, so
+there was barely any history for a long window to use: at an origin in early
+spring 2022 a 1536-hour cap and an uncapped window are nearly the same
+training set, and the cap only looks good because it never had to compete
+with the thing it excludes. A defect in which origins were chosen produced a
+wrong answer about something else entirely, which is the general hazard with
+a search: the sampling defect does not announce itself as a sampling defect,
+it announces itself as a result.
+
+The move is close to free. `single+anchor` over 240 origins takes 3.9 s capped
+and 4.8 s uncapped; `per-lead-band-1h+anchor` 26.6 s and 31.1 s;
+`autoregressive` 18.4 s and 20.7 s. A few tens of thousands of rows either
+way.
+
+### 54.2 The cadence answer survives
+
+`refit_every` had never been compared against anything. Now it has, against 36
+and 108, and 12 wins for seven of the eight architectures (minimum over
+windows, RMSE degC):
+
+    refit_every              12       36      108
+    autoregressive       1.0403   3.3432   5.0030
+    single+anchor        1.6180   1.7951   2.3232
+    lead-as-feature+a    1.6179   1.7951   2.3229
+    per-lead-band-1h     1.6672   2.2018   3.4976
+    per-lead-band-24h    1.6677   2.2076   3.5107
+    per-lead-band-6h     1.6680   2.2089   3.5139
+    autoregressive-ss0.5 6.3483   6.6887   8.0491
+    autoregressive-ss0   7.6740   6.8420   8.3402
+
+The exception is `autoregressive-ss0`, the worst member of the set by 5 degC;
+a preference expressed by a design that scores 6.8 is not a reason to change
+the cadence for designs that score 1.0. The constant does not move. What
+changes is its status: it was assumed, and it is now measured.
+
+Worth saying plainly, because it is the less interesting half of this section
+and the half more likely to be true of other studies. Re-running a search does
+not mean overturning it. One of the two numbers held.
+
+### 54.3 Scheduled sampling: a retraction, not a correction
+
+`AutoregressiveSampled` presented scheduled sampling as THE correction for
+exposure bias, citing Williams and Zipser (1989) for the method and Bengio et
+al. (2015) for the fix. On this archive the correction makes things worse, and
+the degradation is monotone in the schedule. At each variant's own best cell:
+
+    teacher_forcing 1.0   (plain Autoregressive)   RMSE 1.040
+    teacher_forcing 0.5   (autoregressive-ss0.5)   RMSE 6.348
+    teacher_forcing 0.0   (autoregressive-ss0)     RMSE 6.842
+
+Every true lag the training gives up makes the forecast worse. That ordering
+is what distinguishes a method that is mis-tuned from one that is wrong here:
+a mis-tuned schedule would have an interior optimum somewhere, and there isn't
+one.
+
+The lead profile says what is actually happening. At no window cap,
+`refit_every` 12, RMSE degC:
+
+    lead          24h     96h    192h    384h   ratio 384/24
+    tf 1.0      0.496   0.728   0.952   1.510        3.0
+    tf 0.5      2.192   5.810   6.744   7.188        3.3
+    tf 0.0      4.905   7.664   7.877   8.016        1.6
+
+The plain model's error triples across sixteen days. That is error
+accumulating, exactly as the exposure-bias story predicts, and it is the
+behaviour scheduled sampling is supposed to damp. What the sampled models do
+instead is start four to ten times worse at 24 hours and then go nearly flat,
+with a standing bias of +1.17 degC at tf 0.5 and +1.51 at tf 0.0. A flat,
+biased error curve is not a model that has learned to recover from its own
+mistakes; it is a model that has stopped using the lag.
+
+The mechanism is visible in the DAgger loop. Each round unrolls the fit across
+the WHOLE training window to collect the lags it produces, and an unroll that
+long has already drifted far from the observed series. Resampling `_prev` from
+that drift teaches a coefficient appropriate to a distribution the forecast
+never visits at short leads -- and on a series with 0.998 lag correlation at
+24 hours, short leads are where nearly all the skill is. The training is
+solving a problem the deployment does not have, and paying for it in the
+regime the deployment lives in.
+
+So the premise fails before the method does. Teacher forcing is not the
+liability on a smooth, strongly autocorrelated series: the lag-1 observation
+is nearly perfect information, and training on it is training on what the
+first forecast step really does see.
+
+Both variants stay in `comparison_set`. They are now labelled as the measured
+counter-example rather than the recommended design, which is a better reason
+to keep a 40x-more-expensive member than "the literature recommends it".
+
+None of this generalises off this archive, and the docstring says so. A
+rougher series with a weaker lag would plausibly put it back the other way.
+The claim here is narrow: on sixteen-day reservoir water temperature, the
+textbook correction for exposure bias costs five to six degC and the textbook
+diagnosis does not apply.
+
+### 54.4 The anchor, re-sourced; and an identity actually established
+
+Two claims in `comparison_set`'s docstring rested on the thin search. Both
+were re-run with `include_unanchored=True` on the 237 origins, no window cap,
+`refit_every` 12 (`cfg.OUTPUT_DIR/anchor_worth_240.csv`):
+
+    blind                     anchored                  RMSE degC
+    single            4.594   single+anchor                 1.618
+    lead-as-feature   4.591   lead-as-feature+anchor        1.618
+    per-lead-band-24h 4.599   per-lead-band-24h+anchor      1.668
+    per-lead-band-6h  4.599   per-lead-band-6h+anchor       1.668
+    per-lead-band-1h  4.596   per-lead-band-1h+anchor       1.667
+
+"2.60 -> 0.71 degC" becomes **4.59 -> 1.62, worth 2.98 degC** like for like.
+The conclusion is unchanged and stronger: the anchor is worth more than every
+other design choice put together, against a 0.05 degC spread across designs
+differing by a factor of 384 in model count. Blind, every architecture scores
+worse than holding today's temperature flat, which on these origins is 1.687 --
+the docstring claimed that from 24 origins and it holds at 4.59 against 1.69.
+
+The second claim was that `OriginAnchored` IS `single+anchor` by another
+route, evidenced by "both scored 0.706". That is a coincidence of rounding,
+not evidence of an identity -- two models agreeing to three digits on 24
+origins is unremarkable. Scored side by side on the 237:
+
+    RMSE   1.6179551238  vs  1.6179551238   diff 0.000e+00
+    MAE    1.2383840597  vs  1.2383840597   diff 0.000e+00
+    bias  -0.3474176174  vs -0.3474176174   diff 0.000e+00
+
+Over 28,725 rows. That is what a structural identity looks like, and it is
+what two merely similar models never do. The claim was right; the evidence
+offered for it was not, and the distinction matters because the same sentence
+was being used to justify not running one of them.
+
+### 54.5 The result the bench exists for
+
+Read the anchored column of 54.4 again, with persistence beside it:
+
+    persistence                 1.687      0 models
+    single+anchor               1.618      1 model
+    lead-as-feature+anchor      1.618      1 model
+    per-lead-band-1h+anchor     1.667    384 models
+    per-lead-band-6h+anchor     1.668     64 models
+    per-lead-band-24h+anchor    1.668     16 models
+    autoregressive              1.040      1 model
+
+Five direct designs spanning a factor of 384 in model count land inside 0.05
+degC of each other, and all five are within 0.07 degC of holding the gage
+reading flat for sixteen days. The 384-model design buys 0.02 degC over
+persistence. One member separates -- `autoregressive`, by 0.58 degC over the
+best direct design and 0.65 over persistence -- and what distinguishes it is
+recursion, not lead resolution.
+
+This is the Rashomon argument arriving on its own evidence rather than being
+asserted: among the designs that are genuinely near-equivalent, take the
+cheapest, because the accuracy axis cannot tell them apart and the operations
+axis can. It also sharpens what the choice is ABOUT. Lead resolution -- the
+axis this bench was built to sweep -- turns out to be the one that does not
+matter. Whether the model carries the issue-time observation matters (2.98
+degC), whether it recurses matters (0.58 degC), how often it is retrained
+matters (0.71 degC from `refit_every` 12 to 108 for the direct designs, 3.96
+for the recursive one), and how many models it keeps alive does not (0.05
+degC).
+
+Script 16 has since settled this, and settled more than was asked of it.
+
+Re-scored on the hold-out and block-bootstrapped against the leader
+(`Huber/autoregressive`, chosen on select), of nineteen compared candidates
+three are ahead of the leader, fifteen are behind it, and exactly one cannot
+be separated from it: `DampedPersistence`, which fits nothing. The direct
+designs sit 0.31 to 0.40 behind with intervals clear of zero, so the gap
+between recursion and direct prediction is real. Their intervals overlap each
+other heavily -- `per-lead-band-24h+anchor` at 0.338 [0.247, 0.421] against
+`single+anchor` at 0.381 [0.302, 0.450] -- so the spread WITHIN the direct
+family is not separated. The expectation above holds in both directions.
+
+Two cautions attach to reading this off the bench rather than the search.
+
+The bench's candidate pool is pinned by `scripts/forecast_pool.json` to
+timings measured 2026-12-02 at a four-minute budget, under the 1536-hour
+window this very section retires. The uncapped window costs about 20% more
+per fit, so those 43 exclusions were judged against a budget that no longer
+describes what the surviving designs cost -- and `per-lead-band-1h+anchor`,
+the 384-model design the table above is about, is among the excluded. The pin
+is deliberate; C2 froze it so the pool cannot drift between runs. But it is
+why the figures above are sourced from the search and the anchor probe, which
+scored every architecture, rather than from the bench, which did not.
+
+And a zero-parameter baseline tying the leader is not a lesser version of the
+Rashomon result. It is the same result arriving from the other side: the
+spread among the fitted designs is inside the interval, and so is the
+distance from the best of them to a model that fits nothing at all.
+
+### 54.6 What section 21.5 predicted, and what the archive said
+
+Section 21.5 ran the joint search on synthetic data and set out three
+predictions, explicitly flagged as "NOT a result". Checking them against the
+real archive is the point of having written them down.
+
+**"The window dominates"** -- half right. The window moves every architecture
+by about a factor of 2 (2.19 -> 1.04 for `autoregressive`), as predicted, but
+the synthetic put the OPTIMUM at 4 horizons and the archive puts it at the
+other end of the ladder. A synthetic series with a short memory will prefer a
+short window; the inference to draw is about the magnitude of the effect, not
+its direction.
+
+**"Architecture barely moves anything"** -- right within a family, wrong
+across families. Across the five direct designs the spread is 0.05 degC,
+tighter even than the synthetic's 0.017-on-a-smaller-scale suggested. Across
+families it is 0.58 degC, larger than anything the window or the cadence buys
+a direct design. The synthetic contained no recursive-versus-direct contrast
+worth the name, so it could not have caught this.
+
+**"Retraining cadence matters more than architecture"** -- right, and by a
+wider margin than predicted. Going from `refit_every` 12 to 108 costs the
+direct designs 0.71 to 1.83 degC and the recursive one 3.96, against the 0.05
+degC spread across direct architectures.
+
+So the paper's conclusion survives in an amended form. It is not "architecture
+is the least important of the three choices". It is: **lead resolution is the
+least important of the three choices, and it is the one the literature spends
+its time on.** What to feed the model and how often to refit it both matter
+more than how finely it is sliced by lead.
+
+### 54.7 A diagnosis that did not survive its own fix
+
+`DampedPersistence.__init__` blamed the baseline's failure on
+`TRAIN_WINDOW_HOURS` = 1536 -- 64 days, "roughly one sample per day-of-year",
+with verifying days outside the window falling back to the window mean.
+
+The cap is now gone, so the internal estimate sees every day-of-year in the
+archive several times over. On the 237 origins it scores **5.764 against plain
+persistence's 1.687**. Thin day-of-year coverage was never the whole cause.
+
+What supplying an external climatology does is bound the damage by how much
+archive sits in front of the window. Fitted on everything before those origins
+-- only the 81 days from 2021-07-15, because that set starts at the front of
+the record -- it gives 2.194: much better, still worse than persistence. The
+bench fits the same reference before its own SELECTION window, with years
+rather than months behind it, and the regeneration shows what that is worth.
+Given a climatology built from the 258,965 rows verifying before 2023-07-01,
+`DampedPersistence` scores
+
+    select 1.264   hold-out 1.091      against persistence 1.519 / 1.611
+
+and script 16 then cannot separate it from the leader at all. The 2.194 is
+the floor a starved reference sinks to, not the bench's number, and 5.764 is
+what the baseline scores when it is left to build its own.
+
+So the old explanation is not merely incomplete, it points at the wrong
+quantity. The window cap was never what decided this; what decides it is how
+much archive the climatology is fitted on, and the spread between 5.764,
+2.194 and 1.264 is that one input moving. A reference whose score ranges over
+a factor of four with its own training data should be read as a statement
+about its climatology before it is read as a statement about its decay.
+
+Which makes the damped baseline the strongest member of section 54.5's
+argument rather than its embarrassment: handed a real climatology it beats
+plain persistence on both windows, and the hold-out cannot tell it from the
+best fitted model in the bench. The docstring now says that, in place of the
+explanation the measurement contradicts.
+
+## 55. A verdict that could only point one way (2026-12-17)
+
+Found in the regeneration's own output, not by looking for it.
+
+Script 16 re-scores the top candidates on the hold-out and block-bootstraps
+each against the leader. This is what it printed:
+
+    leader: Huber/autoregressive                  hold-out RMSE 1.0919
+
+    candidate                      delta              95% CI  verdict
+    Ridge/autoregressive          -0.199  [-0.266, -0.164]  worse than leader
+    GPR-linear/autoregressive     -0.199  [-0.266, -0.164]  worse than leader
+    GLM/autoregressive            -0.200  [-0.266, -0.164]  worse than leader
+    DampedPersistence              0.019  [-0.182,  0.330]  INDISTINGUISHABLE
+
+Those three score 0.8924 against the leader's 1.0919. They are better by two
+tenths of a degree, with an interval nowhere near zero, and the line says
+they are worse.
+
+### 55.1 The label was true until C5 and C6 were fixed
+
+`delta_vs_leader` is CANDIDATE minus LEADER in both halves -- the hourly one
+differences squared error, the forecast one differences pooled RMSE -- so a
+negative delta has always meant a candidate that scored lower. Nothing read
+the sign:
+
+    f"{'worse than leader' if v['distinguishable'] else 'INDISTINGUISHABLE'}"
+
+and that was not careless when it was written. The leader used to be crowned
+on the block it was then measured on. Nothing can beat the model that was
+chosen for being best on exactly these rows, so `distinguishable` implied
+`worse` by construction, and a one-directional caption was a correct
+description of everything the function could return.
+
+Findings C5 and C6 moved selection onto the select window and the verdicts
+onto the hold-out. The implication died with that change and the caption
+outlived it.
+
+Section 44.3 records the same shape one level up: the parsimony headline
+was sound until honest ranking made it false. There it was a published
+result, here it is the caption on the table that reports one. Both are the
+argument for re-reading what a fix leaves standing, not only the code it
+touches.
+
+The data was never wrong. `uncertainty.py` has tested `lo > 0 or hi < 0`
+since it was written, with a comment explaining why the two-sided form is
+the one that handles an interval touching zero. Only the two renderings
+assumed a direction.
+
+### 55.2 The page's copy was the worse of the two
+
+The script at least printed the delta next to the caption, so the sign was
+on screen for anyone who looked. `dashboard/src/js/10-util.js` returned no
+badge at all:
+
+    return v.distinguishable
+      ? null                        // clearly behind; the RMSE says so
+      : { kind: "tied", ... }
+
+The RMSE column does not say so. It is ordered on the SELECT window, and
+this verdict is measured on the HOLD-OUT -- that separation is the whole
+point of C5. A reader got the leader on top, three models beneath it that
+actually beat it on the evidence being reported, and nothing marking any of
+them.
+
+So the badge now exists, in `--good` rather than the amber a tie carries,
+because a candidate ahead of the leader is a finding and not a caveat. The
+lead plot's legend was hard-coded to the string `"tied with leader"`, which
+is why a second kind of verdict could not have reached it even once the
+helper produced one; it prints what it is handed now.
+
+### 55.3 What it changes, and what it does not
+
+No stored number moves. `vs_leader` in `bench.json` already carried the
+right delta, interval and flag, so script 16 did not need re-running and the
+bench was not re-scored; `dashboard/build.py` re-renders the page from the
+payload that was already there.
+
+What it changes is the reading. On the regenerated forecast half, of the
+nineteen candidates compared with the leader:
+
+    3   ahead of the leader, interval clear of zero
+    1   indistinguishable from it -- DampedPersistence, which fits nothing
+    15  behind it
+
+The simulation half carries it too, which the printed table never showed
+because script 19 does not caption its verdicts. Reading `vs_leader` back out
+of the regenerated payload, of its thirty-six compared candidates:
+
+     2   ahead of the leader -- `GPR-linear | final_temp | ma72 | right` at
+         v=10.0 and v=100.0, by 0.097 and 0.100 against
+         `SVR-linear | final_temp_met | ma72 | right | C=0.01`
+    22   indistinguishable from it
+    11   behind it
+
+So the page has been publishing five candidates that beat the model it ranks
+first, with no mark on any of them, across both halves. That it surfaced in
+the forecast half first is an accident of script 16 being the only producer
+that prints a caption at all.
+
+The leader is chosen honestly and the hold-out contradicts it. That is not a
+defect in the selection rule; it is the rule working, on a record whose
+effective sample size is a small fraction of its row count, and it is a
+sharper statement of this thesis's own argument than the one section 54.5
+was drafted to make. A zero-parameter baseline sitting inside the leader's
+interval says the same thing from the other side.
+
+Pinned by `tests/test_leader_verdict_labels.py`: the label in both
+directions, the two ends taken to 1e-9 so a fix cannot hard-code one of
+them, the bootstrap end-to-end on a candidate built to be better and one
+built to be worse, and the page -- that `10-util.js` consults the sign at
+all, that the sentence claiming the RMSE column says so is gone, and that
+the legend prints the verdict it was given.

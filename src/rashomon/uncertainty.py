@@ -369,6 +369,35 @@ def for_page(verdicts: dict, unit: str = "hours") -> dict:
     return out
 
 
+def verdict_label(v: dict) -> str:
+    """How one leader comparison reads, in a phrase, with the sign honoured.
+
+    `delta_vs_leader` is CANDIDATE minus LEADER -- squared error in the
+    hourly half, RMSE in the forecast half -- so a NEGATIVE delta is a
+    candidate that scored lower than the leader, which is better.
+
+    Both producers used to caption anything the interval separated as
+    "worse than leader", in either direction. That held for exactly as long
+    as the leader was crowned on the block it was then measured on, where
+    nothing could come out ahead of it. Findings C5 and C6 moved selection
+    onto the select window and the verdicts onto the hold-out, and the first
+    run after that returned three candidates beating the leader by 0.2 degC
+    with an interval nowhere near zero -- every one of them captioned
+    "worse than leader". The label was not re-read when the thing it
+    described changed shape.
+    """
+    if not v:
+        return "not compared"
+    if v.get("is_leader"):
+        return "leader"
+    if "distinguishable" not in v:
+        return "not compared"
+    if not v["distinguishable"]:
+        return "INDISTINGUISHABLE"
+    return ("better than leader" if v["delta_vs_leader"] < 0
+            else "worse than leader")
+
+
 def summarise(verdicts: dict) -> str:
     """One line for a console, because a count nobody prints is a count
     nobody acts on."""

@@ -329,9 +329,9 @@
       }
       btn.appendChild(document.createTextNode(label));
       const verdict = B.leaderVerdict(c.row.c);
-      if (verdict && verdict.kind === "tied") {
-        const vt = B.el("span", "tag-tied tag-tied");
-        vt.textContent = "tied with leader";
+      if (verdict && (verdict.kind === "tied" || verdict.kind === "ahead")) {
+        const vt = B.el("span", "tag-tied tag-" + verdict.kind);
+        vt.textContent = verdict.text;
         if (verdict.title) vt.title = verdict.title;
         btn.appendChild(vt);
       }
