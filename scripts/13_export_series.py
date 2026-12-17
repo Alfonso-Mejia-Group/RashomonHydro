@@ -41,6 +41,7 @@ import numpy as np                                            # noqa: E402
 import pandas as pd                                           # noqa: E402
 
 from rashomon import complexity as cx                     # noqa: E402
+from rashomon.uncertainty import block_bootstrap          # noqa: E402
 from guntersville import config as cfg                        # noqa: E402
 from guntersville import data as gdata                        # noqa: E402
 from guntersville import features as feat                     # noqa: E402
@@ -88,68 +89,12 @@ def possible_top(candidates: list, use: str, steps: int, top_n: int) -> set:
     return winners
 
 
-def block_bootstrap(err: np.ndarray, ref_err: np.ndarray = None,
-                    draws: int = 2000, seed: int = 0) -> dict:
-    """Uncertainty on RMSE and skill, with the serial correlation kept.
-
-    An ordinary bootstrap resamples rows independently and so assumes they carry
-    independent information. These do not: residual lag-1 autocorrelation on the
-    held-out window is 0.94 to 0.97, which puts the effective sample size near 60
-    to 120 against 4,501 rows. Resampling rows would therefore report an interval
-    roughly nine times too narrow, and differences in the third decimal would
-    look decisive when they are noise.
-
-    A moving-block bootstrap resamples contiguous runs instead, so whatever
-    correlation lives inside a block survives into the resample. The block length
-    is taken from each series' own decorrelation time rather than fixed, because
-    a 336-hour moving average decorrelates far more slowly than a 72-hour one.
-
-    ``ref_err`` turns this into a PAIRED comparison against a reference model.
-    Pairing matters: both models see the same weather, so the shared component
-    cancels and the comparison is far sharper than two separate intervals
-    suggest.
-    """
-    err = np.asarray(err, dtype="float64")
-    err = err[np.isfinite(err)]
-    n = len(err)
-    if n < 40:
-        return {}
-
-    a1 = float(np.corrcoef(err[:-1], err[1:])[0, 1])
-    if not np.isfinite(a1):
-        a1 = 0.0
-    tau = -1.0 / np.log(abs(a1)) if 0.0 < abs(a1) < 1.0 else 1.0
-    block = int(min(max(3.0 * tau, 10), max(n // 8, 10)))
-    n_eff = n * (1 - abs(a1)) / (1 + abs(a1))
-
-    rng = np.random.default_rng(seed)
-    nb = int(np.ceil(n / block))
-    starts = rng.integers(0, n - block + 1, size=(draws, nb))
-    idx = (starts[:, :, None] + np.arange(block)).reshape(draws, -1)[:, :n]
-
-    sq = err ** 2
-    boots = np.sqrt(sq[idx].mean(axis=1))
-    lo, hi = np.percentile(boots, [2.5, 97.5])
-
-    out = {
-        "rmse": round(float(np.sqrt(sq.mean())), 4),
-        "rmse_lo": round(float(lo), 4),
-        "rmse_hi": round(float(hi), 4),
-        "acf1": round(a1, 4),
-        "n": int(n),
-        "n_eff": int(round(n_eff)),
-        "block": block,
-    }
-
-    if ref_err is not None:
-        ref = np.asarray(ref_err, dtype="float64")
-        m = min(len(ref), n)
-        d = sq[:m] - ref[:m] ** 2
-        bd = d[idx[:, :m] % m].mean(axis=1) if m < n else d[idx].mean(axis=1)
-        dlo, dhi = np.percentile(bd, [2.5, 97.5])
-        out["vs_ref_lo"] = round(float(dlo), 5)
-        out["vs_ref_hi"] = round(float(dhi), 5)
-    return out
+# `block_bootstrap` used to be defined here, a second copy of
+# `rashomon.uncertainty.block_bootstrap` with the same body. Two copies of a
+# statistical routine is two places for a correction to be applied to one of,
+# which is what happened: `_act` replaced the lag-1 block length in the
+# library and neither copy of this one heard about it. The shared one is
+# imported above.
 
 
 def nullable(series, places: int) -> list:

@@ -4567,3 +4567,83 @@ them, the bootstrap end-to-end on a candidate built to be better and one
 built to be worse, and the page -- that `10-util.js` consults the sign at
 all, that the sentence claiming the RMSE column says so is gone, and that
 the legend prints the verdict it was given.
+
+## 56. The third bootstrap, and the threshold nobody tested against (2026-12-17)
+
+AUDIT section 5 had carried three counts since it was written -- candidates
+inside the acceptance boundary, outside it, straddling it -- under a note
+saying they would be recomputed by the next dashboard export. Two exports
+later they had not been. Section 55's commit corrected the note to say that
+nothing in the pipeline read an interval against the boundary; this is the
+thing the note was corrected into.
+
+### 56.1 A Rashomon set is defined by a threshold
+
+Which is the whole argument for measuring this. The set is every candidate
+whose loss is within the acceptance criterion, so a page that reports point
+estimates against that criterion is reporting a decision it has not shown
+the evidence can make. The ranking had an interval for every traced
+candidate -- script 13 has written `select_ci` and `holdout_ci` into
+`series.json` all along -- and no code anywhere compared one to the number
+that defines the set.
+
+`uncertainty.acceptance_verdict` is that comparison, and
+`scripts/20_acceptance_intervals.py` applies it on the SELECT window, not
+the hold-out. Membership is a selection-time question: it is the set you
+are choosing from, and reading it off the hold-out would decide what to
+consider using by looking at the window reserved for reporting. C5 and C6
+in the form they take for this field.
+
+The boundary is asymmetric and the asymmetry is in the criterion, not the
+arithmetic. `MSE <= acceptance` means an interval ending exactly on the
+boundary is entirely inside the set, while one STARTING exactly on it
+contains a point that satisfies the criterion and therefore straddles.
+
+### 56.2 The interval it reads was wrong
+
+`_act`'s docstring says "both bootstraps below used to take it from the
+LAG-1 correlation alone" and names the two it fixed. There were three.
+`block_bootstrap` -- the one that writes every interval in `series.json` --
+kept `-1/log|a1|`, and script 13 held a SECOND COPY of the same function, so
+a correction applied in the library reached neither.
+
+The series whose correlation matters is the squared error, because the mean
+of that is what the RMSE is the root of; on this record it decorrelates
+considerably slower than the signed residual does. Measured on the 47
+reservoir traces:
+
+    block length     median  93  ->  180        (max ratio 2.66x)
+    interval width   median 0.1463 -> 0.1616    (about 10% wider)
+
+**The counts do not move.** 44 inside, 0 outside, 3 straddling, before and
+after. That is the honest outcome and it is worth writing down in that
+direction: the defect was real, the intervals really were too narrow, and
+on this record it did not reach this answer. A fix that changes nothing
+visible is still a fix; reporting it as though it rescued a number would be
+the same inflation this review keeps finding.
+
+### 56.3 What the counts actually say, and what they cannot
+
+Set membership is decided for 44 of 47, **93.6%**, against the ~98% section
+5 used to claim. The claim is corrected rather than the figure rounded
+towards it.
+
+The old 40 / 11 / 1 does not reproduce and cannot. Those were measured on
+51 candidates at acceptance 1.0, and the population carrying traces is
+chosen by the top-5 union across the simplex -- which finding M8 moved when
+it corrected the threshold. The eleven outside are gone because every
+candidate now carrying a trace clears both thresholds; the counts are
+identical at 1.0 and at 1.5.
+
+And 47 of 416 is the real limit. The other 369 carry no exported trace, so
+nothing can be said about their membership from an interval at all. The
+160/166 counts in section 5 are point estimates over the whole 256-candidate
+sweep; these 47 are the subset the evidence has been asked to decide.
+
+Pinned by `tests/test_acceptance_intervals.py`: the classifier in all three
+directions and on both sides of the boundary, the MSE/RMSE conversion
+(an RMSE of 1.22 passes at 1.5 and fails at 1.0, and comparing against the
+raw acceptance number would get both wrong), that the block now comes from
+the ACT of the squared error and differs from what the lag-1 rule gives,
+that a more correlated series gets a longer block and a wider interval, and
+that exactly one definition of `block_bootstrap` exists in the tree.
