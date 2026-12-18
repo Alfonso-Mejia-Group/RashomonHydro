@@ -279,6 +279,65 @@ if series:
     put("RsvSelectRows", n(one["select_ci"]["n"]))
     put("RsvHoldoutRows", n(one["holdout_ci"]["n"]))
 
+    # Membership read as an INTERVAL rather than as a point estimate.
+    #
+    # `member` above is `sel_mse <= tau`, which answers "where does the
+    # estimate sit" and not "what does the evidence establish". A Rashomon
+    # set is defined by a threshold, so the second question is the one the
+    # object is about: a candidate whose interval crosses the boundary has
+    # not been shown to be inside it or outside it.
+    #
+    # `in_rashomon_set` is written per candidate by
+    # scripts/20_acceptance_intervals.py from the bootstrapped select
+    # interval; `acceptance_intervals` is its summary. Both are on the
+    # SELECT window, because membership is a selection-time question.
+    iv = [c["in_rashomon_set"] for c in bench["uses"]["simulation"]["candidates"]
+          if c.get("in_rashomon_set")]
+    ai = bench["uses"]["simulation"].get("acceptance_intervals")
+    if iv and ai:
+        thr = np.sqrt(ai["acceptance_mse"])
+        put("RsvIntervalN", int(ai["compared"]))
+        put("RsvIntervalInside", int(ai["inside"]))
+        put("RsvIntervalOutside", int(ai["outside"]))
+        put("RsvIntervalStraddles", int(ai["straddles"]))
+        decided = int(ai["inside"]) + int(ai["outside"])
+        put("RsvIntervalDecided", decided)
+        put("RsvIntervalDecidedPct", f(100 * decided / ai["compared"], 1))
+
+        # The point estimate against the same boundary, on the same
+        # candidates, so the two columns of the paper's table are
+        # commensurable. `member` above additionally gates on skill; this
+        # does not, or the rows would not be comparable.
+        pt_in = [v for v in iv if v["rmse"] <= thr]
+        put("RsvPointInside", len(pt_in))
+        cross = {(("in" if v["rmse"] <= thr else "out"), v["verdict"]): 0
+                 for v in iv}
+        for v in iv:
+            cross[(("in" if v["rmse"] <= thr else "out"), v["verdict"])] += 1
+        put("RsvPointInIntervalIn", cross.get(("in", "inside"), 0))
+        put("RsvPointInIntervalOut", cross.get(("in", "outside"), 0))
+        put("RsvPointInStraddles", cross.get(("in", "straddles"), 0))
+        put("RsvPointOutIntervalIn", cross.get(("out", "inside"), 0))
+        put("RsvPointOutIntervalOut", cross.get(("out", "outside"), 0))
+        put("RsvPointOutStraddles", cross.get(("out", "straddles"), 0))
+
+        # The straddler nearest the boundary from the inside: the candidate
+        # the point estimate is most confident about among those the
+        # interval cannot place.
+        st = sorted((v for v in iv if v["verdict"] == "straddles"),
+                    key=lambda v: v["rmse"])
+        if st:
+            put("RsvStraddleNearestRMSE", f(st[0]["rmse"], 3))
+            put("RsvStraddleNearestLo", f(st[0]["ci_lo"], 3))
+            put("RsvStraddleNearestHi", f(st[0]["ci_hi"], 3))
+            put("RsvStraddleNearestMarginPct",
+                f(100 * (thr - st[0]["rmse"]) / thr, 0))
+        # Interval width at the median, for the methods section.
+        put("RsvIntervalMedianWidth",
+            f(float(np.median([v["ci_hi"] - v["ci_lo"] for v in iv])), 3))
+        put("RsvIntervalMedianBlock",
+            int(np.median([v["block_rows"] for v in iv])))
+
 svl = ROOT / "docs" / "figures" / "skill_vs_lead.csv"
 if svl.exists():
     sources.append("docs/figures/skill_vs_lead.csv")
