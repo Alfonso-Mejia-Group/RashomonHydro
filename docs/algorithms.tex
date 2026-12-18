@@ -183,10 +183,15 @@ is read once, at the end, and only to report.}
         optimism $\beta$}
 \BlankLine
 
-\tcp{\textbf{1. Eligibility} --- the output type is the only exclusion}
-$E \leftarrow \{i \in \mathcal{R} : o = \textsc{det}
-   \ \vee\ \textsc{isProb}(i)\}$;\quad
-\lIf{$E = \varnothing$}{$E \leftarrow \mathcal{R}$}
+\tcp{\textbf{1. Eligibility} --- three gates, none of them a preference}
+$E \leftarrow \{i \in \mathcal{R} : (o = \textsc{det}
+   \ \vee\ \textsc{isProb}(i))\ \wedge\ s_{i,\text{lvl}} > \phi_{\text{acc}}
+   \ \wedge\ i \in R\}$\;
+\tcp*[l]{$R$ is the Rashomon set of Algorithm~\ref{alg:qualify}, part A,
+applied where a requirement $\tau$ is declared and at least one candidate
+meets it. $\phi_{\text{acc}} = 0$ by default: skill is clipped at zero, so
+a candidate at the floor is no better than the reference and possibly much
+worse.}
 \BlankLine
 
 \tcp{\textbf{2. Normalise} --- skill scores keep their native scale,
@@ -199,16 +204,18 @@ $E \leftarrow \{i \in \mathcal{R} : o = \textsc{det}
       \dfrac{s_{ij}-\min_{E} s_{\cdot j}}{\max_{E} s_{\cdot j}-\min_{E} s_{\cdot j}}$,
       inverted if lower is better \tcp*{range from $E$, applied to all of
       $\mathcal{R}$, so an excluded candidate keeps its true standing}}
-  \lIf{$s_{ij}$ undefined}{$\tilde{s}_{ij} \leftarrow \tfrac12$
-     \tcp*{neutral, not dropped}}
+  \lIf{$s_{ij}$ not measured}{$\tilde{s}_{ij} \leftarrow \textsc{na}$
+     \tcp*{absent, not imputed}}
 }
 \BlankLine
 
 \tcp{\textbf{3. Aggregate} --- metrics within a category, categories overall}
 \ForEach{$i \in \mathcal{R}$}{
   \ForEach{$c \in \{\text{acc},\text{mnt},\text{int}\}$}{
+    $J_{ic} \leftarrow \{j \in c : \tilde{s}_{ij} \neq \textsc{na}\}$;\quad
     $A_{ic} \leftarrow
-      \dfrac{\sum_{j \in c}\mu_j\,\tilde{s}_{ij}}{\sum_{j \in c}\mu_j}$\;
+      \dfrac{\sum_{j \in J_{ic}}\mu_j\,\tilde{s}_{ij}}{\sum_{j \in J_{ic}}\mu_j}$
+      \tcp*{renormalised over the metrics measured}
   }
   $\Omega_i \leftarrow
      \dfrac{\sum_c \omega_c A_{ic}}{\sum_c \omega_c}$;\quad
@@ -259,10 +266,12 @@ $i^{\ast} \leftarrow \arg\min_{i \in R} \Edf(i)$\;
 \tcp{\textbf{B. Moving-block bootstrap} --- the residuals are not
      independent, so resampling rows would understate the interval
      by roughly $\sqrt{n/n_{\text{eff}}}$}
-$\alpha \leftarrow \Acf(e_i, 1)$;\quad
+$d \leftarrow e_i^2 - e_r^2$;\quad
+$\kappa \leftarrow 1 + 2\sum_{k \ge 1} \Acf(d, k)$, truncated at the first
+   non-positive adjacent pair \tcp*{integrated autocorrelation time}
 $\ell_{\text{blk}} \leftarrow
-   \mathrm{clip}\!\left(3\,(-\!\log|\alpha|)^{-1},\,10,\,n/8\right)$;\quad
-$n_{\text{eff}} \leftarrow n\dfrac{1-|\alpha|}{1+|\alpha|}$\;
+   \mathrm{clip}\!\left(3\kappa,\,10,\,n/8\right)$;\quad
+$n_{\text{eff}} \leftarrow n/\ell_{\text{blk}}$\;
 \For{$b \leftarrow 1$ \KwTo $B$}{
   draw $\lceil n/\ell_{\text{blk}}\rceil$ start points uniformly;
   concatenate the blocks to length $n$\;
@@ -297,7 +306,7 @@ $n_{\text{eff}} \leftarrow n\dfrac{1-|\alpha|}{1+|\alpha|}$\;
 model family rather than measured.}
 \label{tab:metrics}
 \small
-\begin{tabular}{@{}llp{0.52\linewidth}@{}}
+\begin{tabular}{@{}ll>{\raggedright\arraybackslash}p{0.6\linewidth}@{}}
 \toprule
 Category & Metric & Definition \\
 \midrule
@@ -311,7 +320,7 @@ Accuracy
  & $s_{\text{crps}}$ & $1 - \mathrm{CRPS}(\mu,\sigma,y)/\mathrm{CRPS}(r,\sigma_r,y)$,
    Gaussian; probabilistic models only \\
 \midrule
-Maintain.
+Maintainability
  & $s_{\text{drift}}$ & $\mathrm{skill}(\text{last month})/\mathrm{skill}(\text{first month})$,
    one fit on \textit{tr} \\
  & $s_{\text{loss}}$  & $\min_j \mathrm{skill}(\text{without }x_j)/\mathrm{skill}(\text{all})$;
@@ -319,7 +328,7 @@ Maintain.
  & $s_{\text{dep}}$   & count of distinct physical sensors; lower is better,
    and the only metric normalised against the pool \\
 \midrule
-Interp.
+Interpretability
  & $s_{\text{attr}}$ & $1 - (k_{90}-1)/(p-1)$, where $k_{90}$ is the number
    of inputs carrying $90\%$ of $\sum_j|\phi_j|$ and
    $\phi_j(x) = w_j\,(x_j - \mathbb{E}[x_j])$ exactly for linear models \\
@@ -369,8 +378,8 @@ it was chosen on.}
      $(\textit{train},\textit{test}) \leftarrow
         \textsc{split}(\textsc{ma}(\mathcal{D},V,x))$\;
      $\textit{ctrl} \leftarrow \textsc{trainControl}(\text{timeslice},
-        \textit{initialWindow}{=}360, \textit{horizon}{=}w,
-        \textit{fixedWindow}{=}v)$\;
+        \textit{initialWindow}{=}360,$\newline
+        \hspace*{2em}$\textit{horizon}{=}w,\ \textit{fixedWindow}{=}v)$\;
      $f \leftarrow \textsc{train}(y \sim \cdot,\ \textit{train},\
         \text{method}{=}u,\ \textit{ctrl})$\;
      record $\mathrm{MSE}(\textsc{predict}(f,\textit{test}), y)$\;

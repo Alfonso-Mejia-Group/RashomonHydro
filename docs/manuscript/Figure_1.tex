@@ -1,0 +1,122 @@
+% Figure 1: the framework, step by step, with the reservoir case carried
+% through it. TikZ, so text stays text. Input by manuscript.tex, and compiled
+% on its own by Figure_1_standalone.tex to give figures/Figure_1.pdf.
+%
+% Every example value is a macro from numbers.tex. \figalg{label}{n} gives
+% the algorithm number (the literal number; the figure is compiled standalone and
+% included as a PDF, so check these if the algorithms are renumbered).
+%
+% One colour code runs through the whole figure: the partition each step
+% reads. Grey = training, blue = selection, orange = held-out.
+% Needs framework_pictograms.tex, input in the preamble of the including file.
+\begin{tikzpicture}[x=1cm, y=1cm, font=\sffamily\footnotesize, text=fInk,
+  >={Stealth[length=1.8mm]},
+  chip/.style={rounded corners=2.5pt, text width=28mm, minimum height=12.5mm,
+               inner sep=2pt, align=center, text=white, font=\sffamily\small\bfseries},
+  gen/.style={anchor=west, text width=47mm, align=flush left, inner sep=0pt},
+  ex/.style={anchor=west, text width=50mm, align=flush left, inner sep=0pt},
+  head/.style={font=\sffamily\footnotesize\bfseries, anchor=west, inner sep=0pt}]
+
+% ---- layout constants -------------------------------------------------
+\def\H{2.05}            % row pitch
+\def\xg{4.9}           % glyph centre
+\def\xt{6.45}           % general text, left edge
+\def\xe{11.75}          % example text, left edge
+\def\xr{16.95}          % right edge
+
+% ---- example panel and headers ---------------------------------------
+\fill[fPanel, rounded corners=3pt] (\xe-0.3, 0.95) rectangle (\xr, -6*\H-1.05);
+\node[head] at (0, 1.35) {Step};
+\node[head] at (\xt, 1.35) {What the framework does};
+\node[head] at (\xe, 1.35) {Example: reservoir water temperature};
+\draw[fRule, line width=0.6pt] (0, 1.1) -- (\xr, 1.1);
+
+% ---- one row: #1 index, #2 colour, #3 title, #4 subtitle, #5 general, #6 example
+\newcommand{\stagerow}[6]{%
+  \node[chip, fill=#2] (c#1) at (1.5, -#1*\H) {#3\\[-1pt]%
+     {\sffamily\scriptsize\mdseries\hspace{0pt}#4}};
+  \node[gen] at (\xt, -#1*\H) {#5};
+  \node[ex]  at (\xe, -#1*\H) {#6};
+  \ifnum#1>0 \draw[fRule, line width=0.4pt] (3.7, -#1*\H+0.5*\H) -- (\xr-0.15, -#1*\H+0.5*\H);\fi
+}
+
+\stagerow{0}{fInk}{Declare}{manifest}
+  {State, before any scoring: the accuracy requirement $\tau$, the
+   partition dates, three named axes and their weights.}
+  {$\tau$ = \RsvAcceptMSE~\degC$^{2}$ (MSE). Axes: accuracy,
+   maintainability, interpretability, equally weighted.}
+
+\stagerow{1}{fTr}{Prepare}{Preparation, Alg.~\figalg{alg:prepare}{1}}
+  {Join, transform, and split in time. An embargo at each boundary stops
+   moving windows carrying later data backward.}
+  {Hourly record split into \RsvTrainRows{} training, \RsvSelectRows{}
+   selection and \RsvHoldoutRows{} held-out hours; embargo up to 180~h.}
+
+\stagerow{2}{fTr}{Generate}{Generation, Alg.~\figalg{alg:generate}{2}}
+  {Build an ensemble of candidates: model family $\times$ feature subset
+   $\times$ transformation. Fit each once on training data.}
+  {\RsvN{} candidates from \RsvFamilies{} families, \RsvFeatureSets{}
+   feature subsets and \RsvTransforms{} moving-average settings.}
+
+\stagerow{3}{fSe}{Rank}{Recommendation, Alg.~\figalg{alg:recommend}{3}}
+  {Score admitted candidates on the three axes and combine with the
+   declared weights. Accuracy no longer decides alone.}
+  {First: linear-kernel Gaussian process on \RsvEqTopSensors{} water
+   temperature sensors (score \RsvEqTopScore). The most accurate
+   candidate needs \RsvAccTopSensors{} sensors.}
+
+\stagerow{4}{fTe}{Confirm}{Recommendation, Alg.~\figalg{alg:recommend}{3}}
+  {Read the held-out partition once, after the ranking is fixed, and
+   report how far the chosen candidate's skill moved.}
+  {Skill of the first-ranked candidate: \RsvEqTopSelect{} on selection,
+   \RsvEqTopHoldout{} held-out.}
+
+\stagerow{5}{fSe}{Admit}{Qualification, Alg.~\figalg{alg:qualify}{4}}
+  {Keep the Rashomon set: every candidate whose selection loss meets the
+   requirement, $L(f)\le\tau$. The set may be empty.}
+  {\RsvPoolMembers{} of \RsvN{} candidates meet the requirement and
+   improve on the climatological reference.}
+
+\stagerow{6}{fTe}{Distinguish}{Qualification, Alg.~\figalg{alg:qualify}{4}}
+  {Paired moving-block bootstrap against the most accurate candidate:
+   which differences exceed sampling noise?}
+  {\RsvTied{} of \RsvCompared{} compared candidates cannot be
+   distinguished from it (\RsvNeffLo--\RsvNeffHi{} independent blocks).}
+
+% ---- flow arrows between chips ---------------------------------------
+% Rows follow Algorithms 1-4; the arrows follow execution. The admission
+% gate of Algorithm 4 runs before the ranking of Algorithm 3, so the path
+% leaves Generate, drops to Admit, loops back up to Rank, and after Confirm
+% passes Admit to reach Distinguish.
+\tikzset{flow/.style={->, line width=0.9pt, fMute, rounded corners=4pt},
+         lane/.style={font=\sffamily\scriptsize, text=fMute, fill=white, inner sep=1.5pt}}
+\foreach \a/\b in {0/1,1/2,3/4}
+  \draw[flow] (c\a.south) -- (c\b.north);
+\draw[flow] ([yshift=-1mm]c2.west) -- ++(-0.85,0) |- ([yshift=-1.6mm]c5.west)
+  node[lane, pos=0.25, rotate=90] {all candidates};
+\draw[flow] ([yshift=1.6mm]c5.west) -- ++(-0.42,0) |- (c3.west)
+  node[lane, pos=0.25, rotate=90] {Rashomon set};
+\draw[flow] (c4.east) -- ++(0.42,0) |- (c6.east)
+  node[lane, pos=0.25, rotate=90] {ranking fixed};
+
+% execution order, as a numbered badge on each step
+\foreach \r/\k in {0/1,1/2,2/3,5/4,3/5,4/6,6/7}
+  \node[circle, draw=fInk, fill=white, line width=0.6pt, inner sep=0pt,
+        minimum size=4.2mm, font=\sffamily\scriptsize\bfseries]
+        at ([xshift=1.2mm,yshift=-1.2mm]c\r.north west) {\k};
+
+% ---- pictograms (drawn by framework_pictograms.tex) -------------------
+\begin{scope}[shift={(\xg, 0)}]\pictoDeclare\end{scope}
+\begin{scope}[shift={(\xg, -1*\H+0.14)}]\pictoPrepare\end{scope}
+\begin{scope}[shift={(\xg, -2*\H)}]\pictoGenerate\end{scope}
+\begin{scope}[shift={(\xg, -5*\H)}]\pictoAdmit\end{scope}
+\begin{scope}[shift={(\xg, -3*\H-0.12)}]\pictoRank\end{scope}
+\begin{scope}[shift={(\xg, -4*\H)}]\pictoConfirm\end{scope}
+\begin{scope}[shift={(\xg, -6*\H+0.08)}]\pictoDistinguish\end{scope}
+
+% ---- which partition each step reads ---------------------------------
+\foreach \r/\c/\t in {1/fTr/all partitions built, 2/fTr/reads training,
+                      3/fSe/reads selection, 4/fTe/reads held-out,
+                      5/fSe/reads selection, 6/fTe/reads held-out}
+  \node[tag, text=\c!85!black, anchor=north] at (\xg, -\r*\H-0.72) {\t};
+\end{tikzpicture}
