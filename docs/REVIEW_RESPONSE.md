@@ -287,11 +287,12 @@ This is why `constant_columns="kernlab"` is the **default** in
 worse reproduction. PORTING_NOTES §58, AUDIT item 21,
 `tests/test_h8_thesis_exposure.py`.
 
-## 8. Status
+## 8. Status — closed
 
 **All twenty-two findings and the documentation block are answered, and
 nothing in the audit is open.** Three further items (26, 27, 28) were found
-by this response rather than by the review and are answered too.
+by this response rather than by the review, and one question the review
+raised and marked unanswerable (H8) was answered. All are closed.
 
 - 758 tests across 38 files, no failures.
 - Every published payload regenerated from the fixed code.
@@ -301,6 +302,24 @@ by this response rather than by the review and are answered too.
   items carefully and quietly accumulates *false outstanding* ones, because
   a note saying "open" is not re-read when the thing it describes closes.
 
-**Open, and not a defect.** One item remains, a judgement call rather than
-a fault and documented where it bites: whether to re-derive the pool's
-four-minute budget now that costs have moved (§7 above).
+**What carried into the paper.** Two results from this response changed what
+the manuscript can claim, and both are now wired into it rather than left in
+the audit:
+
+- Set membership is read as an interval rather than as a point estimate.
+  `docs/manuscript/make_numbers.py` had defined the Rashomon set as
+  `sel_mse <= tau`, so the paper's central object was reported with a
+  confidence its own numbers do not carry — the same defect this response
+  kept finding in the code. It now reports \RsvIntervalInside inside,
+  \RsvIntervalOutside outside and \RsvIntervalStraddles straddling, and
+  the cross-tabulation against the point estimate whose off-diagonal is
+  empty.
+- H8's answer belongs in the methods section, because a reader who re-runs
+  the Gaussian process with a conventional scaler will not otherwise be able
+  to tell whose error the discrepancy is.
+
+**One item is open, and it is not a defect.** Whether to re-derive the
+forecast pool's four-minute budget now that the uncapped window has moved
+what the designs cost (§7). It is a judgement about what the experiment is
+willing to spend, documented where it bites, and deliberately not resolved
+under a submission deadline.

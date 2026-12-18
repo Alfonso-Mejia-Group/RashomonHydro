@@ -307,3 +307,16 @@ half of LICENSE summarises all three:
 - **UCI Appliances Energy Prediction** — CC BY 4.0, fetched by its own
   script, attribution carried in the adapter and the fetcher.
 - **Synthetic building demand** — generated; no third-party rights.
+
+The prose documentation — this README, [AUDIT](docs/AUDIT.md),
+[PORTING_NOTES](docs/PORTING_NOTES.md), [DATA](docs/DATA.md) and
+[REVIEW_RESPONSE](docs/REVIEW_RESPONSE.md) — is CC BY 4.0, not MIT. An
+MIT grant on prose is a category error that everyone politely ignores;
+this one says what it means. Quote it with attribution.
+
+The manuscript figures under `docs/manuscript/` are generated from the
+payloads in `dashboard/data/` by `make_figures.py`, so the MIT grant
+reaches them as code output, and regenerating one is better than copying
+it. The versions printed in the paper are governed by the journal's
+publication agreement instead — to reuse a figure as published, take it
+from the paper and follow its terms.
