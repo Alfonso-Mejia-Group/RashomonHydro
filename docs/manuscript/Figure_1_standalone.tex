@@ -1,0 +1,17 @@
+% Builds figures/Figure_1.pdf, the separate artwork file for submission.
+%   pdflatex -output-directory=figures -jobname=Figure_1 Figure_1_standalone
+\documentclass[border=3mm]{standalone}
+\usepackage[T1]{fontenc}
+\usepackage[scaled=0.92]{helvet}  % Helvetica-type face, as the journal asks
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage[helvet]{sfmath}
+\usepackage{amsmath,amssymb}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\input{numbers}
+\newcommand{\degC}{\ensuremath{^{\circ}\mathrm{C}}}
+\newcommand{\figalg}[2]{#2}
+\input{framework_pictograms}
+\begin{document}
+\input{Figure_1}
+\end{document}

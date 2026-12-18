@@ -1,0 +1,11 @@
+_build/
+*_preview.png
+
+# The paper itself is not published here before submission. This folder
+# carries only what reproduces its numbers and figures.
+manuscript.tex
+manuscript.pdf
+manuscript.docx
+make_docx.py
+highlights.*
+references.bib

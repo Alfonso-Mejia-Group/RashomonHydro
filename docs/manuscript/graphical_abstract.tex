@@ -1,0 +1,67 @@
+% Graphical abstract: the framework in general terms, with no case study.
+% A landscape companion to Figure 1 (same colours, pictograms and step
+% numbers), drawn at 20 cm x 7.7 cm, the journal's 13:5 proportion.
+%   pdflatex graphical_abstract
+\documentclass[border=0mm]{standalone}
+\usepackage[T1]{fontenc}
+\usepackage[scaled=0.92]{helvet}  % Helvetica-type face, as the journal asks
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage[helvet]{sfmath}
+\usepackage{amsmath}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\input{framework_pictograms}
+\begin{document}
+\begin{tikzpicture}[x=1cm, y=1cm, font=\sffamily\footnotesize, text=fInk,
+  >={Stealth[length=1.8mm]},
+  chip/.style={rounded corners=2.5pt, text width=22mm, minimum height=9mm,
+               inner sep=2pt, align=center, text=white, font=\sffamily\small\bfseries},
+  say/.style={anchor=north, text width=25mm, align=flush center, inner sep=0pt}]
+\def\P{2.8}   % column pitch
+% fixed 13:5 canvas
+\path[use as bounding box] (-1.6, 2.45) rectangle (18.4, -5.25);
+
+\node[anchor=west, font=\sffamily\large\bfseries, inner sep=0pt] at (-1.3, 1.85)
+  {Selecting a model when many are accurate enough};
+\node[anchor=west, font=\sffamily\footnotesize, text=fMute, inner sep=0pt] at (-1.3, 1.3)
+  {Declare what is required, admit every candidate that meets it, choose on
+   what else matters, and report what the evidence can distinguish.};
+\draw[fRule, line width=0.6pt] (-1.3, 0.95) -- (18.1, 0.95);
+
+% #1 column, #2 colour, #3 title, #4 pictogram, #5 what it does
+\newcommand{\step}[5]{%
+  \node[chip, fill=#2] (c#1) at (#1*\P, 0) {#3};
+  \begin{scope}[shift={(#1*\P, -1.75)}]#4\end{scope}
+  \node[say] at (#1*\P, -2.85) {#5};
+}
+\step{0}{fInk}{Declare}{\pictoDeclare}
+  {the accuracy requirement, the partitions, three axes and weights}
+\step{1}{fTr}{Prepare}{\begin{scope}[yshift=1.2mm]\pictoPrepare\end{scope}}
+  {split the record in time, with an embargo at each boundary}
+\step{2}{fTr}{Generate}{\pictoGenerate}
+  {fit an ensemble of candidate models, once each}
+\step{3}{fSe}{Admit}{\pictoAdmit}
+  {keep the Rashomon set: all candidates that meet the requirement}
+\step{4}{fSe}{Rank}{\begin{scope}[yshift=-1.5mm]\pictoRank\end{scope}}
+  {score on three user-defined axes, not on accuracy alone}
+\step{5}{fTe}{Confirm}{\pictoConfirm}
+  {read the held-out data once, after the ranking is fixed}
+\step{6}{fTe}{Distinguish}{\pictoDistinguish}
+  {test which differences exceed sampling noise}
+
+\foreach \a/\b in {0/1,1/2,2/3,3/4,4/5,5/6}
+  \draw[->, line width=0.9pt, fMute] (c\a.east) -- (c\b.west);
+\foreach \r in {0,...,6}
+  \node[circle, draw=fInk, fill=white, line width=0.6pt, inner sep=0pt,
+        minimum size=4.2mm, font=\sffamily\scriptsize\bfseries]
+        at ([xshift=0.8mm,yshift=-0.8mm]c\r.north west) {\the\numexpr\r+1\relax};
+
+% the colour code
+\draw[fRule, line width=0.6pt] (-1.3, -4.3) -- (18.1, -4.3);
+\node[anchor=west, text=fMute, inner sep=0pt] at (-1.3, -4.75) {Colour shows the data each step reads:};
+\foreach \x/\c/\t in {4.4/fTr/training, 6.9/fSe/selection, 9.5/fTe/held-out}{
+  \fill[\c, rounded corners=1pt] (\x, -4.9) rectangle ++(0.45, 0.3);
+  \node[anchor=west, inner sep=0pt] at (\x+0.6, -4.75) {\t};
+}
+\end{tikzpicture}
+\end{document}

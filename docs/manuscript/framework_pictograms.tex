@@ -1,0 +1,75 @@
+% Colours and pictograms shared by Figure 1 (Figure_1.tex) and the
+% graphical abstract (graphical_abstract.tex), so the two stay one design.
+% Colours are the dashboard's and match brand.py; change both together.
+% Each \pictoX draws at the origin inside a tikzpicture; place it with a
+% shifted scope. Colour code: grey = training, blue = selection,
+% orange = held-out.
+\definecolor{fTr}{HTML}{8899A2}
+\definecolor{fSe}{HTML}{2A78D6}
+\definecolor{fTe}{HTML}{EB6834}
+\definecolor{fInk}{HTML}{10202B}
+\definecolor{fMute}{HTML}{3E5461}
+\definecolor{fPanel}{HTML}{F1F4F6}
+\definecolor{fRule}{HTML}{CBD5DB}
+\tikzset{tag/.style={font=\sffamily\scriptsize, text=fMute, inner sep=0pt}}
+
+% Declare: a sheet with three lines and the requirement
+\newcommand{\pictoDeclare}{%
+  \draw[fInk, line width=0.6pt, rounded corners=1pt, fill=white] (-0.42,-0.55) rectangle (0.42,0.55);
+  \foreach \y in {0.3,0.1,-0.1} \draw[fRule, line width=1.3pt] (-0.27,\y) -- (0.27,\y);
+  \node[font=\sffamily\scriptsize\bfseries] at (0,-0.33) {$L \le \tau$};
+}
+
+% Prepare: the three partitions on a time axis, embargo gaps between them
+\newcommand{\pictoPrepare}{%
+  \fill[fTr] (-1.15,-0.05) rectangle ( 0.08,0.27);
+  \fill[fSe] ( 0.18,-0.05) rectangle ( 0.64,0.27);
+  \fill[fTe] ( 0.74,-0.05) rectangle ( 1.15,0.27);
+  \draw[->, fMute, line width=0.5pt] (-1.15,-0.19) -- (1.27,-0.19);
+  \node[tag, text=fTr!80!black] at (-0.53,0.47) {training};
+  \node[tag, text=fTe] at (0.95,0.47) {held-out};
+  \node[tag, text=fSe] at (0.41,-0.40) {selection};
+}
+
+% Generate: a grid of candidates
+\newcommand{\pictoGenerate}{%
+  \foreach \i in {0,...,6} \foreach \j in {0,...,3}
+    \fill[fTr] (-0.84+0.28*\i, -0.42+0.28*\j) circle (0.085);
+}
+
+% Admit: the same grid, those meeting the requirement kept
+\newcommand{\pictoAdmit}{%
+  \foreach \i in {0,...,6} \foreach \j in {0,...,3}
+    \draw[fRule, line width=0.5pt] (-0.84+0.28*\i, -0.42+0.28*\j) circle (0.085);
+  \foreach \i/\j in {0/3,1/3,2/3,3/3,5/3,6/3,0/2,1/2,3/2,4/2,5/2,1/1,2/1,3/1,4/1,6/1,0/0,2/0,3/0,5/0}
+    \fill[fSe] (-0.84+0.28*\i, -0.42+0.28*\j) circle (0.085);
+}
+
+% Rank: the three-axis simplex, the chosen candidate marked
+\newcommand{\pictoRank}{%
+  \draw[fInk, line width=0.6pt] (-0.75,-0.4) -- (0.75,-0.4) -- (0,0.9) -- cycle;
+  \foreach \x/\y in {-0.3/-0.15,0.25/-0.2,0.05/0.35,-0.1/0.05,0.35/0.05,-0.42/-0.28}
+    \fill[fSe!45] (\x,\y) circle (0.065);
+  \fill[fSe] (0.08,0.12) circle (0.11);
+  \draw[fInk, line width=0.5pt] (0.08,0.12) circle (0.11);
+}
+
+% Confirm: selection and held-out skill of the chosen candidate
+\newcommand{\pictoConfirm}{%
+  \draw[fMute, line width=0.5pt] (-0.6,-0.5) -- (0.6,-0.5);
+  \fill[fSe] (-0.42,-0.5) rectangle (-0.08, 0.50);
+  \fill[fTe] ( 0.08,-0.5) rectangle ( 0.42, 0.33);
+  \draw[fMute, densely dashed, line width=0.4pt] (-0.6,0.50) -- (0.6,0.50);
+}
+
+% Distinguish: intervals against a zero line; those crossing it are ties
+\newcommand{\pictoDistinguish}{%
+  \draw[fMute, line width=0.5pt] (-0.35,-0.6) -- (-0.35,0.58);
+  \foreach \y/\a/\b/\c in {0.42/-0.75/0.05/fRule!60!fMute, 0.21/-0.6/0.2/fRule!60!fMute,
+                           0.0/-0.5/-0.05/fRule!60!fMute, -0.21/-0.15/0.55/fTe, -0.42/0.1/0.85/fTe}{
+    \draw[\c, line width=1.1pt] (\a,\y) -- (\b,\y);
+    \fill[\c] ({(\a+\b)/2},\y) circle (0.06);
+  }
+  \node[tag, anchor=east] at (-0.42,-0.5) {0};
+}
+
