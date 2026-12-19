@@ -338,6 +338,69 @@ if series:
         put("RsvIntervalMedianBlock",
             int(np.median([v["block_rows"] for v in iv])))
 
+# --------------------------------------------------------------------------- #
+# The kernlab constant-column exposure (H8).
+#
+# Measured from the reservoir modelling frame, not from a payload, so unlike
+# every other figure here it needs the restricted record. The result is cached
+# beside this script and committed, so these macros still resolve in a checkout
+# without the data; where the record IS present the cache is rewritten, and any
+# drift then shows up as a diff rather than as quietly stale prose.
+#
+# The frame is the one the models train on -- the target-joined frame, not the
+# raw reservoir record. Training windows are drawn from the former, so the
+# latter would overstate how often a fit met kernlab's rule.
+# --------------------------------------------------------------------------- #
+H8_CACHE = HERE / "h8_windows.json"
+H8_WINDOW = 360
+
+
+def h8_measure():
+    """Exposure stats from the reservoir record, or None when it is absent."""
+    try:
+        from guntersville import data as gdata
+        fr = gdata.preprocess_extended(target_join="left")
+    except Exception as exc:
+        print(f"  absent: reservoir record ({type(exc).__name__}); using cache")
+        return None
+    out = {"window_rows": H8_WINDOW, "frame_rows": int(len(fr)), "columns": {}}
+    for col in ("WHLA1_QS", "GVDA1_QS"):
+        if col not in fr.columns:
+            print(f"  absent: {col} in the modelling frame; using cache")
+            return None
+        v = np.asarray(fr[col], dtype="float64")
+        sd = pd.Series(v).rolling(H8_WINDOW).std(ddof=1).dropna()
+        best = cur = 0
+        for flat in (v == 0):
+            cur = cur + 1 if flat else 0
+            best = max(best, cur)
+        out["columns"][col] = {"constant_fraction": float((sd == 0).mean()),
+                               "longest_flat_rows": int(best)}
+    return out
+
+
+h8 = h8_measure()
+if h8 is not None:
+    H8_CACHE.write_text(json.dumps(h8, indent=2, sort_keys=True) + "\n",
+                        encoding="utf8")
+    sources.append("reservoir record, via guntersville.data.preprocess_extended")
+elif H8_CACHE.exists():
+    h8 = json.loads(H8_CACHE.read_text(encoding="utf8"))
+    sources.append(str(H8_CACHE.relative_to(ROOT)).replace("\\", "/")
+                   + "  (cached; the record is not in this checkout)")
+else:
+    print(f"  absent: {H8_CACHE} AND the reservoir record")
+
+if h8:
+    put("RsvHEightWindow", h8["window_rows"])
+    put("RsvHEightFrameRows", n(h8["frame_rows"]))
+    # WHLA1_QS is in the FULL predictor set; GVDA1_QS survives expert selection.
+    for col, which in (("WHLA1_QS", "Full"), ("GVDA1_QS", "Expert")):
+        d = h8["columns"][col]
+        put(f"RsvHEight{which}Pct", f(100 * d["constant_fraction"], 1))
+        put(f"RsvHEight{which}Rows", n(d["longest_flat_rows"]))
+        put(f"RsvHEight{which}Days", int(round(d["longest_flat_rows"] / 24)))
+
 svl = ROOT / "docs" / "figures" / "skill_vs_lead.csv"
 if svl.exists():
     sources.append("docs/figures/skill_vs_lead.csv")
