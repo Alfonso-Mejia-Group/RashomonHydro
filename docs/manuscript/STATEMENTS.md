@@ -33,38 +33,85 @@ available" from "the numbers are reproducible", and reviewers notice.
 
 ## 2. Methods — reproducing the original implementation
 
-For wherever the R-to-Python correspondence is established.
+For the section establishing the R-to-Python correspondence. Three short
+paragraphs; the middle one is the empirical justification and can be cut to
+a sentence if space is tight, but not dropped, because without it the first
+paragraph reads as a hypothetical.
 
-> Reproducing the original results requires reproducing `kernlab`'s
-> treatment of constant predictor columns. When any training column has
+> Both implementations standardise predictors before fitting. The original
+> relies on `kernlab`'s internal scaling, which has a behaviour we reproduce
+> rather than improve upon: when any predictor in the training window has
 > zero variance, `kernlab` disables standardisation for every predictor and
-> for the response, rather than for the offending column alone. The
-> spill-discharge series is flat across a substantial fraction of the
-> 360-observation rolling training windows used by the original study
-> (72.1% of windows for the Wheeler series, 44.9% for the Guntersville
-> series, with flat runs reaching 419 and 314 days), so this condition held
-> for the majority of resamples and the originally published
-> Gaussian-process and support-vector results were obtained from
-> unstandardised fits. Our implementation reproduces this behaviour by
-> default. A mode that instead discards constant columns and standardises
-> the remainder is provided; it is the better-specified estimator and does
-> not reproduce the original figures.
+> for the response, rather than for the affected column alone. The
+> consequence is not cosmetic. A dot-product Gaussian process fitted on an
+> uncentred response has no intercept, and the fixed noise variance of
+> `gausspr` and the insensitive margin of `ksvm` then act on raw degrees
+> Celsius rather than on standard deviations.
+>
+> This condition was met routinely. Spill discharge is zero for extended
+> periods at both dams, and model selection proceeds over rolling
+> \RsvHEightWindow-observation training windows (`trainControl(method =
+> "timeslice", initialWindow = 360, fixedWindow = TRUE)`). Across the
+> \RsvHEightFrameRows{} observations of the modelling frame,
+> \RsvHEightFullPct\% of such windows contain no variation in the Wheeler
+> spill series, which stays flat for as long as \RsvHEightFullDays
+> consecutive days. The full predictor set carries that series, so the
+> majority of fits on the full set met the condition. Expert selection drops
+> it and retains the Guntersville series, constant over
+> \RsvHEightExpertPct\% of windows and flat for up to
+> \RsvHEightExpertDays days, so the expert-set fits met it far less often
+> but not never.
+>
+> Our implementation reproduces this behaviour by default, and provides a
+> mode that instead discards zero-variance columns and standardises the
+> remainder. The latter is the better-specified estimator and does not
+> reproduce the original results; we note which is in use wherever the
+> comparison is drawn.
 
-*Why this is worth the space.* Without it, a reader who re-runs these models
-with a conventional scaler obtains different numbers and cannot tell whether
-the discrepancy is theirs or ours.
+*A correction to my own first draft.* I had quoted 72.1% and 44.9%, measured
+from the raw reservoir record. The models never train on that record: they
+train on the target-joined modelling frame, which is what the window figures
+must come from. The real numbers separate the two predictor sets instead of
+blurring them, and the expert set turns out to be far less exposed than the
+raw record implied.
+
+*Why the middle paragraph earns its space.* Without it a reader cannot tell
+whether the behaviour was ever triggered, and the first paragraph reads as a
+caveat about something that might have happened. With it, the claim is that
+it did happen, for most of the fits being reproduced.
+
+*These figures resolve from `numbers.tex`* like every other number in the
+paper, via `docs/manuscript/h8_windows.json`. That cache is committed, so the
+macros still resolve in a checkout without the restricted record; where the
+record is present `make_numbers.py` rewrites it, and drift appears as a diff
+rather than as quietly stale prose.
 
 ---
 
 ## 3. Methods — how the distinguishability test should be read
 
-> The paired bootstrap used to compare candidates against the leader
-> separates more often than its nominal level implies: at a nominal 5% the
-> measured rate is approximately 10% on 4,000 paired hours, a small-sample
-> property of the block bootstrap. Reported counts of candidates that cannot
-> be distinguished from the leader are therefore conservative, and the
-> proportion of the field the evidence cannot order is at least as large as
-> stated.
+For wherever the paired bootstrap is introduced. One paragraph.
+
+> Candidates are compared against the selection leader by a block bootstrap
+> over paired errors, with the block length taken from the integrated
+> autocorrelation time of the squared residual series. We report the
+> resulting interval rather than a significance decision, but one property
+> of its calibration bears on how the counts below should be read: against a
+> nominal 95% level, the rate at which genuinely tied candidates are
+> declared distinguishable is approximately 10% on 4,000 paired hours rather
+> than the nominal 5%. This is a small-sample property of the block
+> bootstrap rather than a defect of the comparison, and its direction is the
+> relevant point. The test separates candidates more readily than its
+> nominal level implies, so our counts of candidates that cannot be
+> distinguished from the leader are conservative, and the share of the field
+> the evidence cannot order is at least as large as we report. We have not
+> calibrated the level, because doing so would raise those counts and
+> strengthen our own argument.
+
+*The last sentence is the one to keep.* Leaving a test uncalibrated usually
+invites the question of whether it was left that way because calibration was
+inconvenient. Saying plainly that calibration would help us, and that we
+declined it, answers that before it is asked.
 
 ---
 

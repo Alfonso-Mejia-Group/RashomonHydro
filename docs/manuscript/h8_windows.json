@@ -1,0 +1,14 @@
+{
+  "columns": {
+    "GVDA1_QS": {
+      "constant_fraction": 0.05641225844231895,
+      "longest_flat_rows": 1029
+    },
+    "WHLA1_QS": {
+      "constant_fraction": 0.759125512395081,
+      "longest_flat_rows": 6461
+    }
+  },
+  "frame_rows": 25974,
+  "window_rows": 360
+}
