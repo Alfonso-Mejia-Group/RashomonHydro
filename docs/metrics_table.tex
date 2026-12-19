@@ -1,0 +1,56 @@
+% Table 1, the ten metrics. Its own file so the manuscript can place it
+% in the section that describes it; algorithms.tex inputs it otherwise.
+\begin{table}[htbp]
+\centering
+\caption{The ten metrics. $\dagger$ marks the two that are assigned per
+model family rather than measured.}
+\label{tab:metrics}
+\small
+\begin{tabular}{@{}ll>{\raggedright\arraybackslash}p{0.6\linewidth}@{}}
+\toprule
+Category & Metric & Definition \\
+\midrule
+Accuracy
+ & $s_{\text{lvl}}$  & $1 - \mathrm{MSE}(\hat{y},y)/\mathrm{MSE}(r,y)$ \\
+ & $s_{\text{tail}}$ & the same, over $\{t : y(t) \ge Q_{0.9}(y)\}$ \\
+ & $s_{\text{shp}}$  & $1 - E_{\hat{y}}/E_{r}$ with
+   $E_{s} = \overline{|\arg\max s - \arg\max y|}/w
+          + \overline{|\max s - \max y|}/\sigma_y$
+   over rolling windows of $w = 168$\,h \\
+ & $s_{\text{crps}}$ & $1 - \mathrm{CRPS}(\mu,\sigma,y)/\mathrm{CRPS}(r,\sigma_r,y)$,
+   Gaussian; probabilistic models only \\
+\midrule
+Maintainability
+ & $s_{\text{drift}}$ & $\mathrm{skill}(\text{last month})/\mathrm{skill}(\text{first month})$,
+   one fit on \textit{tr} \\
+ & $s_{\text{loss}}$  & $\min_j \mathrm{skill}(\text{without }x_j)/\mathrm{skill}(\text{all})$;
+   marginalized where the model admits it, mean-substituted otherwise \\
+ & $s_{\text{dep}}$   & count of distinct physical sensors; lower is better,
+   and the only metric normalized against the pool \\
+\midrule
+Interpretability
+ & $s_{\text{attr}}$ & $1 - (k_{90}-1)/(p-1)$, where $k_{90}$ is the number
+   of inputs carrying $90\%$ of $\sum_j|\phi_j|$ and
+   $\phi_j(x) = w_j\,(x_j - \mathbb{E}[x_j])$ exactly for linear models \\
+ & $s_{\text{str}}^{\dagger}$ & $0.6\,\pi_M + 0.4\,
+   \mathrm{clip}(1 - d/(p+1),0,1)$, $\pi_M$ the share of parameters
+   carrying physical meaning \\
+ & $s_{\text{rep}}^{\dagger}$ & share of refits reproducing bit-identical
+   output under a pinned seed \\
+\bottomrule
+\end{tabular}
+
+\vspace{0.6em}
+\begin{minipage}{\linewidth}
+\footnotesize
+$r$ is an hour-of-year climatology fitted on the training partition alone:
+$r(t) = \overline{\{\,y(t') : t' \in \mathit{tr},\; \delta(t') = \delta(t)\,\}}$
+with $\delta(t) = 24\,\mathrm{doy}(t) + \mathrm{hour}(t)$.
+Where the training partition covers no observation at $\delta(t)$, $r$ is
+interpolated along $\delta$ and wrapped at the year boundary, so a gap is
+bridged by the seasonal cycle either side of it. Substituting the annual mean
+in that case removes the seasonal cycle precisely where coverage is sparsest,
+and because every score above is a ratio against $\mathrm{MSE}(r,y)$ it
+inflates the whole scale rather than reordering it.
+\end{minipage}
+\end{table}

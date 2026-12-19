@@ -85,7 +85,7 @@ cannot be scored.}
 }
 where\quad
 $I_{\text{right}} = [t-(m{-}1),\, t]$,\quad
-$I_{\text{centre}} = [t-\lfloor\tfrac{m-1}{2}\rfloor,\
+$I_{\text{center}} = [t-\lfloor\tfrac{m-1}{2}\rfloor,\
                       t+\lfloor\tfrac{m}{2}\rfloor]$\;
 \tcp*[l]{Rolling over array positions instead makes a window span the gaps
 it crosses: on this record a nominal $336$\,h window reaches $4147$\,h.}
@@ -98,7 +98,7 @@ $S \leftarrow \{\,t \in Z : \Observed(y(t))\,\}$\;
 
 \tcp{\textbf{4. Embargo and partition} --- trailing edges only}
 $g \leftarrow \big\lfloor \tfrac{m}{2} \big\rfloor \cdot
-   \mathbf{1}[a = \text{centre}] \;+\; g_{\max}$\;
+   \mathbf{1}[a = \text{center}] \;+\; g_{\max}$\;
 $\textit{tr} \leftarrow \{t \in S: t < \tau_{\text{sel}}-g\}$;\quad
 $\textit{se} \leftarrow \{t \in S: \tau_{\text{sel}} \le t < \tau_{\text{te}}-g\}$;\quad
 $\textit{te} \leftarrow \{t \in S: \tau_{\text{te}} \le t < \tau_{\text{end}}\}$\;
@@ -137,7 +137,7 @@ $\mathcal{R} \leftarrow \varnothing$\;
     $\ell_{\text{flex}} \leftarrow \Skill(\text{flexible};\, F,
        \textit{tr} \!\to\! \textit{se})$\;
     $\ell_{\text{simp}} \leftarrow \min_{\lambda}
-       \Skill(\text{regularised linear}_\lambda;\, F,
+       \Skill(\text{regularized linear}_\lambda;\, F,
        \textit{tr} \!\to\! \textit{se})$,
        $\lambda$ on a temporal split \emph{within} \textit{tr}\;
     $\gamma_F \leftarrow
@@ -194,7 +194,7 @@ a candidate at the floor is no better than the reference and possibly much
 worse.}
 \BlankLine
 
-\tcp{\textbf{2. Normalise} --- skill scores keep their native scale,
+\tcp{\textbf{2. Normalize} --- skill scores keep their native scale,
      because $0.8$ then means the same thing in any pool}
 \ForEach{metric $j$}{
   \uIf{$j$ is a skill score}{
@@ -215,7 +215,7 @@ worse.}
     $J_{ic} \leftarrow \{j \in c : \tilde{s}_{ij} \neq \textsc{na}\}$;\quad
     $A_{ic} \leftarrow
       \dfrac{\sum_{j \in J_{ic}}\mu_j\,\tilde{s}_{ij}}{\sum_{j \in J_{ic}}\mu_j}$
-      \tcp*{renormalised over the metrics measured}
+      \tcp*{renormalized over the metrics measured}
   }
   $\Omega_i \leftarrow
      \dfrac{\sum_c \omega_c A_{ic}}{\sum_c \omega_c}$;\quad
@@ -300,60 +300,9 @@ $n_{\text{eff}} \leftarrow n/\ell_{\text{blk}}$\;
 % seasonal cycle exactly where coverage is thinnest. On this record it inflated
 % MSE_ref elevenfold and every skill score with it; PORTING_NOTES section 27.
 %
-\begin{table}[htbp]
-\centering
-\caption{The ten metrics. $\dagger$ marks the two that are assigned per
-model family rather than measured.}
-\label{tab:metrics}
-\small
-\begin{tabular}{@{}ll>{\raggedright\arraybackslash}p{0.6\linewidth}@{}}
-\toprule
-Category & Metric & Definition \\
-\midrule
-Accuracy
- & $s_{\text{lvl}}$  & $1 - \mathrm{MSE}(\hat{y},y)/\mathrm{MSE}(r,y)$ \\
- & $s_{\text{tail}}$ & the same, over $\{t : y(t) \ge Q_{0.9}(y)\}$ \\
- & $s_{\text{shp}}$  & $1 - E_{\hat{y}}/E_{r}$ with
-   $E_{s} = \overline{|\arg\max s - \arg\max y|}/w
-          + \overline{|\max s - \max y|}/\sigma_y$
-   over rolling windows of $w = 168$\,h \\
- & $s_{\text{crps}}$ & $1 - \mathrm{CRPS}(\mu,\sigma,y)/\mathrm{CRPS}(r,\sigma_r,y)$,
-   Gaussian; probabilistic models only \\
-\midrule
-Maintainability
- & $s_{\text{drift}}$ & $\mathrm{skill}(\text{last month})/\mathrm{skill}(\text{first month})$,
-   one fit on \textit{tr} \\
- & $s_{\text{loss}}$  & $\min_j \mathrm{skill}(\text{without }x_j)/\mathrm{skill}(\text{all})$;
-   marginalised where the model admits it, mean-substituted otherwise \\
- & $s_{\text{dep}}$   & count of distinct physical sensors; lower is better,
-   and the only metric normalised against the pool \\
-\midrule
-Interpretability
- & $s_{\text{attr}}$ & $1 - (k_{90}-1)/(p-1)$, where $k_{90}$ is the number
-   of inputs carrying $90\%$ of $\sum_j|\phi_j|$ and
-   $\phi_j(x) = w_j\,(x_j - \mathbb{E}[x_j])$ exactly for linear models \\
- & $s_{\text{str}}^{\dagger}$ & $0.6\,\pi_M + 0.4\,
-   \mathrm{clip}(1 - d/(p+1),0,1)$, $\pi_M$ the share of parameters
-   carrying physical meaning \\
- & $s_{\text{rep}}^{\dagger}$ & share of refits reproducing bit-identical
-   output under a pinned seed \\
-\bottomrule
-\end{tabular}
-
-\vspace{0.6em}
-\begin{minipage}{\linewidth}
-\footnotesize
-$r$ is an hour-of-year climatology fitted on the training partition alone:
-$r(t) = \overline{\{\,y(t') : t' \in \mathit{tr},\; \delta(t') = \delta(t)\,\}}$
-with $\delta(t) = 24\,\mathrm{doy}(t) + \mathrm{hour}(t)$.
-Where the training partition covers no observation at $\delta(t)$, $r$ is
-interpolated along $\delta$ and wrapped at the year boundary, so a gap is
-bridged by the seasonal cycle either side of it. Substituting the annual mean
-in that case removes the seasonal cycle precisely where coverage is sparsest,
-and because every score above is a ratio against $\mathrm{MSE}(r,y)$ it
-inflates the whole scale rather than reordering it.
-\end{minipage}
-\end{table}
+% The metrics table lives in metrics_table.tex. A document that places it
+% elsewhere defines \SkipMetricsTable before reading this file.
+\ifdefined\SkipMetricsTable\else\input{metrics_table}\fi
 
 % =====================================================================
 %  Optional: the original R search, restated for comparison. Not part of
@@ -384,5 +333,5 @@ it was chosen on.}
         \text{method}{=}u,\ \textit{ctrl})$\;
      record $\mathrm{MSE}(\textsc{predict}(f,\textit{test}), y)$\;
    }}}}
-\Return the $(u,v,w,x)$ minimising the recorded MSE\;
+\Return the $(u,v,w,x)$ minimizing the recorded MSE\;
 \end{algorithm}

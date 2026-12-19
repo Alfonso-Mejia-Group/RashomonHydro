@@ -58,7 +58,7 @@
 
 % the colour code
 \draw[fRule, line width=0.6pt] (-1.3, -4.3) -- (18.1, -4.3);
-\node[anchor=west, text=fMute, inner sep=0pt] at (-1.3, -4.75) {Colour shows the data each step reads:};
+\node[anchor=west, text=fMute, inner sep=0pt] at (-1.3, -4.75) {Color shows the data each step reads:};
 \foreach \x/\c/\t in {4.4/fTr/training, 6.9/fSe/selection, 9.5/fTe/held-out}{
   \fill[\c, rounded corners=1pt] (\x, -4.9) rectangle ++(0.45, 0.3);
   \node[anchor=west, inner sep=0pt] at (\x+0.6, -4.75) {\t};
