@@ -11,7 +11,7 @@ and edited rather than used verbatim. Every figure in them resolves from
 
 > The code supporting this study is archived at Zenodo under DOI
 > `<DOI>`, and development history is available at
-> `https://github.com/Alfonso-Mejia-Group/ML-Model-Selection-for-Time-Series-Prediction-Tasks`.
+> `https://github.com/Alfonso-Mejia-Group/RashomonHydro`.
 > The archive includes the model-selection framework, the three worked
 > examples, and the scripts that generate every quoted value
 > (`docs/manuscript/make_numbers.py`) and every figure
