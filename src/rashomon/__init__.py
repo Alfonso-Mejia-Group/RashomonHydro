@@ -30,4 +30,4 @@ src/rashomon/protocols.py and describes itself in a manifest; see
 framework/examples/ for three that do.
 """
 
-__version__ = "0.1.0"
+__version__ = "1.0.0"

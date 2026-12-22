@@ -342,7 +342,8 @@ if series:
 # The kernlab constant-column exposure (H8).
 #
 # Measured from the reservoir modelling frame, not from a payload, so unlike
-# every other figure here it needs the restricted record. The result is cached
+# every other figure here it needs the reservoir record, which is public but
+# not committed. The result is cached
 # beside this script and committed, so these macros still resolve in a checkout
 # without the data; where the record IS present the cache is rewritten, and any
 # drift then shows up as a diff rather than as quietly stale prose.
