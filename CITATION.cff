@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+type: software
+title: "RashomonBench"
+version: 1.0.0
+abstract: "Goal-directed model selection over a Rashomon set: accuracy, maintainability and interpretability as three axes a user defines."
+authors:
+  - family-names: Barber
+    given-names: Nathan
+    affiliation: "The Pennsylvania State University"
+    orcid: "https://orcid.org/0000-0002-0615-1665"
+  - family-names: Mejia
+    given-names: Alfonso
+    affiliation: "The Pennsylvania State University"
+    orcid: "https://orcid.org/0000-0003-3891-1822"
+license: MIT
+repository-code: "https://github.com/Alfonso-Mejia-Group/RashomonBench"
